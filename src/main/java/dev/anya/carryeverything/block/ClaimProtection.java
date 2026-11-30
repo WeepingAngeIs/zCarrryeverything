@@ -23,6 +23,11 @@ public final class ClaimProtection {
         default boolean containsAuthorizedClaim(ServerPlayer actor, ServerLevel level, BlockPos position) {
             return false;
         }
+        /** Travel needs the actual traveler and explicit endpoints; carrier rights are not inherited. */
+        default boolean mayTravel(Entity traveler, ServerLevel source, BlockPos sourcePosition,
+                                  ServerLevel destination, BlockPos destinationPosition) {
+            return false;
+        }
     }
     private static final Map<String, Adapter> ADAPTERS = new HashMap<>();
 
@@ -36,6 +41,31 @@ public final class ClaimProtection {
     public static String denial(ServerPlayer actor, ServerLevel level, BlockPos position,
                                 CarryBlockPermissionEvent.Operation operation, List<String> claimModIds) {
         return denial(actor, level, position, operation, claimModIds, null);
+    }
+
+    /**
+     * Portal preflight for one actual tree member. Loader dimension-travel events alone
+     * do not cover providers that protect only the ordinary handlePortal entry point.
+     */
+    public static String travelDenial(Entity traveler, ServerLevel destination, BlockPos destinationPosition,
+                                      List<String> configuredProviders) {
+        if (!(traveler.level() instanceof ServerLevel source) || !traveler.isAlive()
+                || source.getServer() != destination.getServer()) return "The traveler or destination could not be verified.";
+        BlockPos sourcePosition = traveler.blockPosition();
+        if (!source.hasChunkAt(sourcePosition) || !destination.hasChunkAt(destinationPosition))
+            return "The travel source and destination must both be loaded.";
+        for (String modId : providers(configuredProviders)) {
+            if (!ModList.get().isLoaded(modId)) continue;
+            Adapter adapter = ADAPTERS.get(modId);
+            if (adapter == null) return "Travel needs a verified claim adapter for " + modId + ".";
+            try {
+                if (!adapter.mayTravel(traveler, source, sourcePosition, destination, destinationPosition))
+                    return "The " + modId + " claim adapter cannot authorize this traveler's source and destination.";
+            } catch (RuntimeException | LinkageError ex) {
+                return "The claim provider could not verify this traveler's source and destination.";
+            }
+        }
+        return null;
     }
 
     /**

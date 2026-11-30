@@ -269,7 +269,7 @@ def run_suite(rcon: Rcon, a: Client, b: Client, report: dict) -> None:
     for client in (a, b):
         def ready() -> dict | None:
             state = client.state()
-            if state.get("connected") and state.get("screen") is None and state.get("renderedFrames", 0) >= 10:
+            if state.get("connected") and state.get("screen") is None and state.get("renderedWorldFrames", 0) >= 10:
                 require(state.get("username") == client.name, "Native launch supplied the wrong username")
                 require("neoforge" in state.get("mods", {}), "The client is not running NeoForge")
                 require("carryeverything" in state["mods"], "Production carry mod is absent from the actual client")
@@ -321,13 +321,34 @@ def run_suite(rcon: Rcon, a: Client, b: Client, report: dict) -> None:
 
     root_before = rcon.fixture()["actors"]["CarryA"]
     a.command("walk", forward=True, yaw=0, pitch=0, ticks=20)
-    travelling = snapshot_when(rcon, lambda s: s["actors"]["CarryA"]["z"] - root_before["z"] > 0.75,
-                              "The real carrying client did not move")
+    def moved_and_anchored(snapshot: dict) -> bool:
+        root = snapshot["actors"]["CarryA"]
+        rider = snapshot["actors"]["CarryB"]
+        return root["z"] - root_before["z"] > 0.75 and rider["carried"] and abs(rider["x"] - root["x"]) < 0.05 \
+            and abs(rider["z"] - root["z"]) < 0.05
+
+    # RCON may execute after a player movement packet and before the next server
+    # Post tick updates seats. Require the completed geometry, not that transient.
+    travelling = snapshot_when(rcon, moved_and_anchored,
+                              "The carrying client and anchored rider did not complete their movement")
     root = travelling["actors"]["CarryA"]
     rider = travelling["actors"]["CarryB"]
     require(rider["carried"] and abs(rider["x"] - root["x"]) < 0.05 and abs(rider["z"] - root["z"]) < 0.05,
             "The rendered rider did not follow the moving carrier")
-    check(report, "carrying-client-walks-with-seated-player", server=travelling)
+    expected_height = rider["y"] - root["y"]
+
+    def client_follows() -> dict | None:
+        state = b.state()
+        tracked = next((p for p in state.get("players", []) if p["uuid"] == root["uuid"]), None)
+        if tracked is not None and state.get("vehicleType") == "carryeverything:seat" \
+                and abs(state["x"] - tracked["x"]) < 0.08 and abs(state["z"] - tracked["z"]) < 0.08 \
+                and abs(state["y"] - tracked["y"] - expected_height) < 0.08 \
+                and state["z"] - root_before["z"] > 0.75:
+            return state
+        return None
+
+    followed = eventually(client_follows, "The actual rider client did not converge to its tracked carrier")
+    check(report, "carrying-client-walks-with-seated-player", server=travelling, client=followed)
 
     trace("stage", name="seated-ordinary-actions")
     rcon.fixture("setup mining")

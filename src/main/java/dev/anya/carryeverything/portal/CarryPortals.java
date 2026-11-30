@@ -4,7 +4,6 @@ import dev.anya.carryeverything.CarryConfig;
 import dev.anya.carryeverything.CarryEverything;
 import dev.anya.carryeverything.CarryInteractions;
 import dev.anya.carryeverything.block.BlockCarryService;
-import dev.anya.carryeverything.block.CarryBlockPermissionEvent;
 import dev.anya.carryeverything.block.ClaimProtection;
 import dev.anya.carryeverything.carry.CarryGraph;
 import dev.anya.carryeverything.carry.CarryManager;
@@ -84,9 +83,8 @@ public final class CarryPortals {
         Map<UUID,Vec3> target=denial==null?findDestination(task,members,destination):null;
         if(denial==null&&target==null)denial="There is no loaded, clear landing area for the complete carry tree.";
         if(denial==null)for(var e:members.values()){
-            ServerPlayer actor=e instanceof ServerPlayer p?p:root instanceof ServerPlayer p?p:null;
-            if(actor!=null){String d=ClaimProtection.denial(actor,destination,BlockPos.containing(target.get(e.getUUID())),CarryBlockPermissionEvent.Operation.ENTITY_INTERACT,CarryConfig.strings(CarryConfig.CLAIM_MODS));if(d!=null){denial=d;break;}}
-            else if(hasClaimProvider()){denial="Mob tree travel needs a verified claim adapter.";break;}
+            String d=ClaimProtection.travelDenial(e,destination,BlockPos.containing(target.get(e.getUUID())),CarryConfig.strings(CarryConfig.CLAIM_MODS));
+            if(d!=null){denial=d;break;}
         }
         if(denial!=null){manager.dropChildren(root,true);tell(root,"Travel stopped: "+denial);return;}
         try{
@@ -164,7 +162,6 @@ public final class CarryPortals {
         if(slot==SeatSlot.HAND){double f=(carrier.getBbWidth()+rider.getBbWidth())*0.5+0.20;return base.add(fx*f,Math.max(0.08,carrier.getBbHeight()*0.30-rider.getBbHeight()*0.20),fz*f);}
         double side=(carrier.getBbWidth()+rider.getBbWidth())*0.5+0.08;if(slot==SeatSlot.LEFT_SHOULDER)side=-side;return base.add(sx*side,carrier.getBbHeight()*0.63,sz*side);
     }
-    private static boolean hasClaimProvider(){var ids=new java.util.HashSet<>(ClaimProtection.KNOWN_CLAIM_MODS);ids.addAll(CarryConfig.strings(CarryConfig.CLAIM_MODS));return ids.stream().anyMatch(id->net.neoforged.fml.ModList.get().isLoaded(id));}
     private static void mark(Entity entity,Origin origin){CompoundTag t=new CompoundTag();t.putString("dimension",origin.level().dimension().location().toString());t.putDouble("x",origin.position().x);t.putDouble("y",origin.position().y);t.putDouble("z",origin.position().z);entity.getPersistentData().put(MARKER,t);}
     public static void recover(Entity entity){
         if(!(entity.level() instanceof ServerLevel)||!entity.getPersistentData().contains(MARKER,10))return;

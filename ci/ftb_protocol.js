@@ -263,7 +263,7 @@ function installFtbProtocol (client, { log, onError }) {
     state.handshake.commonAdvertised = true
   }))
 
-  client.on('custom_payload', payload => guard(() => {
+  client.prependListener('custom_payload', payload => guard(() => {
     const { channel, data } = payload
     if (channel === 'minecraft:register' || channel === 'minecraft:unregister') {
       const channels = dinnerboneChannels(data)

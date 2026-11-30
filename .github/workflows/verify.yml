@@ -27,6 +27,7 @@ jobs:
         run: |
           mkdir -p build/api-evidence
           javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.world.entity.Entity > build/api-evidence/Entity.javap.txt
+          javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.world.entity.player.Player net.minecraft.client.model.HumanoidModel > build/api-evidence/SeatedGeometry.javap.txt
           javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.server.network.ServerGamePacketListenerImpl > build/api-evidence/ServerGamePacketListenerImpl.javap.txt
           javap -p -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.client.Minecraft net.minecraft.client.gui.screens.ConnectScreen net.minecraft.client.multiplayer.resolver.ServerAddress net.minecraft.client.multiplayer.ServerData net.minecraft.client.multiplayer.MultiPlayerGameMode net.minecraft.client.player.LocalPlayer net.minecraft.client.multiplayer.ClientPacketListener net.minecraft.client.KeyMapping net.minecraft.client.Screenshot > build/api-evidence/ClientApi.javap.txt
           javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.client.main.Main net.minecraft.client.quickplay.QuickPlay > build/api-evidence/ClientLaunch.javap.txt
@@ -133,7 +134,12 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
       - name: Actual optional mod server entry tests
+        if: matrix.profile != 'opacTest'
         run: ./gradlew --no-daemon -P${{ matrix.profile }} runGameTestServer
+      - name: Compile Open Parties and Claims dedicated-server fixtures
+        if: matrix.profile == 'opacTest'
+        # OPAC requires the real dedicated server's profile cache; GameTestServer has none.
+        run: ./gradlew --no-daemon -PopacTest compileGametestJava
       - uses: actions/setup-node@v4
         if: matrix.profile != 'carryonTest'
         with:

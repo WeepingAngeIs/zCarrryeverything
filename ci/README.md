@@ -84,7 +84,10 @@ checks the actual Open Parties and Claims release. Non-op CarryB creates its
 claim with `/oclaims claim`; owner pickup/placement succeeds while unrelated
 CarryA is denied at both source and destination. Admin and moderator modes must
 remain off. A third case checks an actually player-placed Creative spawner with
-the same owner/stranger controls and exact contents. OPAC's optional client
+the same owner/stranger controls and exact contents. A fourth carries an unallied
+player through the owner's source portal: the passenger's missing source access
+must stop the whole tree even though the Nether destination is unclaimed. The
+owner's solo portal trip supplies a normal positive control. OPAC's optional client
 channel is intentionally unadvertised: its official packet sender supports this
 and the probe does not claim to test OPAC's graphical interface.
 

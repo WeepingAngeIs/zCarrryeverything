@@ -46,7 +46,7 @@ public final class RealClientProbe {
             && Boolean.getBoolean("carryeverything.ci")
             && "true".equals(System.getenv("GITHUB_ACTIONS"));
     private static Path control;
-    private static long ticks, frames, completed;
+    private static long ticks, frames, worldFrames, completed;
     private static String lastId = "", fatal;
     private static JsonObject active;
     private static int remaining;
@@ -75,7 +75,10 @@ public final class RealClientProbe {
 
     @SubscribeEvent
     public static void afterFrame(RenderFrameEvent.Post event) {
-        if (ENABLED) frames++;
+        if (!ENABLED) return;
+        frames++;
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.player != null && minecraft.level != null && minecraft.screen == null) worldFrames++;
     }
 
     @SubscribeEvent
@@ -297,6 +300,7 @@ public final class RealClientProbe {
         JsonObject result = new JsonObject();
         result.addProperty("ticks", ticks);
         result.addProperty("renderedFrames", frames);
+        result.addProperty("renderedWorldFrames", worldFrames);
         result.addProperty("completedCommands", completed);
         result.addProperty("wallMillis", System.currentTimeMillis());
         result.addProperty("username", minecraft.getUser().getName());

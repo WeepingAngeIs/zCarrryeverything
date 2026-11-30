@@ -64,7 +64,7 @@ public final class OpacAdapter implements ClaimProtection.Adapter {
     private Object protection(MinecraftServer server) throws ReflectiveOperationException {
         return getProtection.invoke(api(server));
     }
-    private boolean access(Object protection, ServerPlayer actor, ServerLevel level, BlockPos pos)
+    private boolean access(Object protection, Entity actor, ServerLevel level, BlockPos pos)
             throws ReflectiveOperationException {
         return Boolean.TRUE.equals(hasAccess.invoke(protection, actor, level.dimension().location(), pos.getX() >> 4, pos.getZ() >> 4));
     }
@@ -81,13 +81,13 @@ public final class OpacAdapter implements ClaimProtection.Adapter {
             // Carrying moves ownership-bearing contents, so an interaction-only public
             // container exception is insufficient. Require actual full chunk access too.
             if (!access(protection, actor, level, pos)) return false;
-            if (operation == CarryBlockPermissionEvent.Operation.ENTITY_INTERACT) return true;
+            if (operation == CarryBlockPermissionEvent.Operation.ENTITY_INTERACT) return false;
             if (operation == CarryBlockPermissionEvent.Operation.PLACE)
-                return !Boolean.TRUE.equals(blockPlacement.invoke(protection, actor, level, pos));
+                return Boolean.FALSE.equals(blockPlacement.invoke(protection, actor, level, pos));
             if (actor.level() != level) return false;
-            return !Boolean.TRUE.equals(blockInteraction.invoke(protection, actor, InteractionHand.MAIN_HAND,
+            return Boolean.FALSE.equals(blockInteraction.invoke(protection, actor, InteractionHand.MAIN_HAND,
                     actor.getMainHandItem(), level, pos, Direction.UP, true, false, true))
-                    && !Boolean.TRUE.equals(blockInteraction.invoke(protection, actor, InteractionHand.MAIN_HAND,
+                    && Boolean.FALSE.equals(blockInteraction.invoke(protection, actor, InteractionHand.MAIN_HAND,
                     actor.getMainHandItem(), level, pos, Direction.UP, false, false, true));
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
             failed(error); return false;
@@ -99,13 +99,31 @@ public final class OpacAdapter implements ClaimProtection.Adapter {
         try {
             Object protection = protection(level.getServer());
             if (!level.hasChunkAt(pos) || !access(protection, actor, level, pos)) return false;
-            // Portal landing preflight has no target entity at the future coordinates.
-            // Full chunk access uses the explicit destination dimension; native travel
-            // protections still run for every entity before and during actual transfer.
-            if (target == null) return true;
+            // Travel has a dedicated query for the actual traveler at both endpoints.
+            // A targetless interaction must not silently approve a carrier's passengers.
+            if (target == null) return false;
             if (target.level() != level || actor.level() != level) return false;
-            return !Boolean.TRUE.equals(entityInteraction.invoke(protection, actor, actor, target,
+            return Boolean.FALSE.equals(entityInteraction.invoke(protection, actor, actor, target,
                     actor.getMainHandItem(), InteractionHand.MAIN_HAND, false, false, true));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            failed(error); return false;
+        }
+    }
+
+    @Override
+    public boolean mayTravel(Entity traveler, ServerLevel source, BlockPos sourcePosition,
+                             ServerLevel destination, BlockPos destinationPosition) {
+        if (traveler.level() != source || !traveler.isAlive() || source.getServer() != destination.getServer()
+                || !sourcePosition.equals(traveler.blockPosition()) || !source.hasChunkAt(sourcePosition)
+                || !destination.hasChunkAt(destinationPosition)) return false;
+        try {
+            Object protection = protection(source.getServer());
+            // OPAC's portal policy is invoked from handlePortal, not the loader's
+            // changeDimension event. Every carried traveler therefore needs a source
+            // check too. Full access is a conservative sufficient condition for that
+            // policy. Use the traveler, never the root player's permissions for a mob.
+            return access(protection, traveler, source, sourcePosition)
+                    && access(protection, traveler, destination, destinationPosition);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
             failed(error); return false;
         }

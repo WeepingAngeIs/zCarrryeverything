@@ -556,8 +556,9 @@ public final class NetworkFixture {
             JsonObject mine = blockState(server.overworld(), minePosition);
             ServerPlayer miner = server.getPlayerList().getPlayerByName("CarryB");
             if (miner != null && miner.level() == server.overworld()) {
-                mine.addProperty("destroyProgress", server.overworld().getBlockState(minePosition)
-                        .getDestroyProgress(miner, server.overworld(), minePosition));
+                var miningState = server.overworld().getBlockState(minePosition);
+                float progress = miningState.isAir() ? 0 : miningState.getDestroyProgress(miner, server.overworld(), minePosition);
+                mine.addProperty("destroyProgress", Float.isFinite(progress) ? progress : 0);
             }
             result.add("mine", mine);
             result.add("minePosition", JSON.toJsonTree(Map.of("x", minePosition.getX(), "y", minePosition.getY(), "z", minePosition.getZ())));
@@ -607,6 +608,9 @@ public final class NetworkFixture {
                 policy.add("source", JSON.toJsonTree(OpacAdapter.inspectClaim(player, server.overworld(), SOURCE)));
                 policy.add("outsideSource", JSON.toJsonTree(OpacAdapter.inspectClaim(player, server.overworld(), FTB_OUTSIDE_SOURCE)));
                 policy.add("claimedDestination", JSON.toJsonTree(OpacAdapter.inspectClaim(player, server.overworld(), FTB_CLAIMED_DESTINATION)));
+                policy.add("portalSource", JSON.toJsonTree(OpacAdapter.inspectClaim(player, server.overworld(), new BlockPos(12, 65, 0))));
+                ServerLevel nether = server.getLevel(Level.NETHER);
+                if (nether != null) policy.add("netherLanding", JSON.toJsonTree(OpacAdapter.inspectClaim(player, nether, new BlockPos(2, 65, 0))));
                 policy.addProperty("sourceHasAuthorizedClaim", ClaimProtection.hasAuthorizedClaim(player, server.overworld(), SOURCE, BlockCarryService.rules().claimModIds()));
                 policy.addProperty("outsideHasAuthorizedClaim", ClaimProtection.hasAuthorizedClaim(player, server.overworld(), FTB_OUTSIDE_SOURCE, BlockCarryService.rules().claimModIds()));
                 policy.addProperty("destinationHasAuthorizedClaim", ClaimProtection.hasAuthorizedClaim(player, server.overworld(), FTB_CLAIMED_DESTINATION, BlockCarryService.rules().claimModIds()));

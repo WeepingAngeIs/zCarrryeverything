@@ -659,6 +659,28 @@ async function actualOpacClaims () {
     s = await attemptPlace(B)
     check('Creative owner moves the same ordinary spawner in own claim', s.destination.block === 'minecraft:spawner' && s.destination.fingerprint === s.expectedSpawner && s.source.block === 'minecraft:air' && !s.actors.CarryB.heldBlock)
   })
+
+  await run('actual-opac-each-passenger-needs-source-portal-access', async () => {
+    await setup('portal')
+    await optIn()
+    let s = await attach(B, 'CarryA', 'head')
+    const owner = s.opac.players.CarryB.portalSource
+    const passenger = s.opac.players.CarryA.portalSource
+    const destination = s.opac.players.CarryA.netherLanding
+    check('root owns source portal without admin or moderator mode', owner.ready && owner.claimed && owner.owner === s.actors.CarryB.uuid && owner.fullAccess && !owner.adminMode && !owner.moderatorMode)
+    check('carried player lacks source rights despite unclaimed destination access', passenger.ready && passenger.claimed && !passenger.fullAccess && !passenger.adminMode && !passenger.moderatorMode && destination.ready && !destination.claimed && destination.fullAccess, { passenger, destination })
+    const beforeRespawns = { A: A.respawns, B: B.respawns }
+    const feedbackStart = B.actionBars.length
+    await B.move(s.actors.CarryB, { x: 12.5, y: 65, z: 0.5 })
+    s = await until(v => v.edgeCount === 0 && B.actionBars.slice(feedbackStart).some(text => text.includes('openpartiesandclaims claim adapter cannot authorize')), 'actual carry portal preflight refuses the unallied source passenger', 25000)
+    check('source refusal safely grounds both original players', ['CarryA', 'CarryB'].every(name => s.actors[name].dimension === 'minecraft:overworld' && s.actors[name].safeGround && !s.actors[name].passenger && s.actors[name].alive) && s.liveSeatEntities === 0)
+    check('neither player crossed dimensions and no synthetic veto caused refusal', A.respawns === beforeRespawns.A && B.respawns === beforeRespawns.B && Object.values(s.denials).every(count => count === 0))
+    await setup('portal')
+    s = await until(v => !v.actors.CarryB.portalCooldown, 'owner waits outside for normal portal cooldown', 20000)
+    await B.move(s.actors.CarryB, { x: 12.5, y: 65, z: 0.5 })
+    s = await until(v => v.actors.CarryB.dimension === 'minecraft:the_nether', 'owner solo paired control enters actual portal', 25000)
+    check('owner portal access works while the unallied player stays in source', B.respawns > beforeRespawns.B && s.actors.CarryA.dimension === 'minecraft:overworld' && A.respawns === beforeRespawns.A)
+  })
   report.thirdPartyClaimModsTested = report.tests.every(test => test.status === 'passed')
 }
 
