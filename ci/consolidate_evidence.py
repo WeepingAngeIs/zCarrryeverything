@@ -43,7 +43,7 @@ for path in sorted(OUT.rglob("*")):
                         "rendered": bool(data.get("rendered", False)),
                         "realNeoForgeClients": data.get("realNeoForgeClients", 0),
                         "screenshots": data.get("screenshots", []),
-                        "binary": data.get("binary")})
+                        "binary": data.get("binary", data.get("packagedJar"))})
     if path.suffix == ".jar" and not path.name.endswith("-sources.jar"):
         binaries.append({"file": relative, "bytes": path.stat().st_size, "sha256": digest(path)})
 

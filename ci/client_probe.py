@@ -238,7 +238,7 @@ def prepared_world() -> None:
         "server-ip=127.0.0.1", "server-port=25565", "online-mode=false",
         "enforce-secure-profile=false", "enable-rcon=true", "rcon.port=25575",
         "rcon.password=" + PASSWORD, "broadcast-rcon-to-ops=false", "spawn-protection=0",
-        "gamemode=survival", "difficulty=normal", "max-players=2", "view-distance=2",
+        "gamemode=survival", "difficulty=normal", "max-players=2", "view-distance=6",
         "simulation-distance=2", "level-name=carry-real-client-world", "level-type=minecraft:flat",
         "generate-structures=false", "allow-flight=false", "max-tick-time=60000",
         "motd=Isolated Carry Everything rendered client CI", "",
@@ -247,7 +247,7 @@ def prepared_world() -> None:
         directory = BUILD / ("client-probe-" + suffix)
         directory.mkdir(parents=True, exist_ok=True)
         (directory / "options.txt").write_text("\n".join([
-            "graphicsMode:0", "renderDistance:2", "simulationDistance:2", "maxFps:30",
+            "graphicsMode:0", "renderDistance:" + ("6" if suffix == "b" else "2"), "simulationDistance:2", "maxFps:30",
             "enableVsync:false", "pauseOnLostFocus:false", "soundCategory_master:0.0",
             "onboardAccessibility:false", "tutorialStep:none", "guiScale:1", "mipmapLevels:0",
             "bobView:false", "entityShadows:false", "",
@@ -610,6 +610,8 @@ def main() -> int:
     report = {"status": "running", "profile": PROFILE, "commit": os.environ.get("GITHUB_SHA"),
               "runId": os.environ.get("GITHUB_RUN_ID"), "runner": os.environ.get("RUNNER_OS"),
               "requestedNeoForgeClients": 2, "realNeoForgeClients": 0, "rendered": False, "allowFlight": False,
+              "viewSettings": {"serverDistance": 6, "carrierClientDistance": 2, "observerClientDistance": 6, "simulationDistance": 2,
+                               "note": "Server/observer view distance is a visual capture preset, separate from headless performance and not a 100-player claim"},
               "entryPoints": ["native QuickPlay multiplayer", "KeyMapping", "MultiPlayerGameMode", "ordinary client commands"],
               "notCovered": ["Fae/Origins mod integration", "100 connected players", "house carrying", "human visual judgment", "FTB claim controls"],
               "checks": [], "clients": {}, "screenshots": [], "lifecycle": {}}

@@ -22,6 +22,8 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
       - name: Compile, unit tests, and package
         run: ./gradlew --no-daemon build compileGametestJava
       - name: Record pinned gameplay API signatures
@@ -96,6 +98,8 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
       - name: Prepare software-rendered client display
         run: |
           sudo apt-get update -qq
@@ -132,6 +136,8 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
       - name: Actual optional mod server entry tests
         if: matrix.profile != 'opacTest'
         run: ./gradlew --no-daemon -P${{ matrix.profile }} runGameTestServer

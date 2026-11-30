@@ -30,6 +30,7 @@ public final class CarryTestMod {
 
     public CarryTestMod(IEventBus modBus) {
         ENTITIES.register(modBus);
+        SpawnerSafetyFixtures.register(modBus);
         modBus.addListener(CarryTestMod::attributes);
         modBus.addListener(CarryTestMod::compatibilityTests);
         if (Boolean.getBoolean("carryeverything.ci")) {

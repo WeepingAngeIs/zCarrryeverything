@@ -170,7 +170,7 @@ public final class RealClientProbe {
                 JsonArray ids = next.getAsJsonArray("uuids");
                 if (ids.size() > 101) throw new IllegalArgumentException("Observation filter exceeds fixture size");
                 observedPigs.clear();
-                ids.forEach(id -> observedPigs.add(UUID.fromString(id.getAsString())));
+                ids.forEach(pigId -> observedPigs.add(UUID.fromString(pigId.getAsString())));
             }
             case "command" -> {
                 String text = next.get("text").getAsString();
