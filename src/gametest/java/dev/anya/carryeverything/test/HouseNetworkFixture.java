@@ -426,7 +426,7 @@ public final class HouseNetworkFixture {
                 if (witness.hasUUID("token")) result.addProperty("reservationToken", witness.getUUID("token").toString());
                 if (witness.hasUUID("receipt")) result.addProperty("reservationReceipt", witness.getUUID("receipt").toString());
                 result.addProperty("reservationRole", witness.getString("role"));
-                result.addProperty("reservationIndex", witness.getInt("index"));
+                result.addProperty("reservationIndex", witness.getInt("cell"));
             }
         }
         if (entity instanceof ChestBlockEntity chest) {

@@ -33,8 +33,8 @@ public final class HouseSelection {
     private record Draft(BlockPos seed, Direction face, List<BlockPos> selected,
                          AssemblyCustodyService.CandidateView candidate, int expires) { }
     private static final Map<MinecraftServer, Map<UUID, Draft>> DRAFTS = new WeakHashMap<>();
-    private static final Comparator<BlockPos> ORDER = Comparator.comparingInt(BlockPos::getY)
-            .thenComparingInt(BlockPos::getZ).thenComparingInt(BlockPos::getX);
+    private static final Comparator<BlockPos> ORDER = Comparator.comparingInt((BlockPos p)->p.getY())
+            .thenComparingInt(p->p.getZ()).thenComparingInt(p->p.getX());
     private HouseSelection() { }
 
     public static Optional<AssemblyCustodyService.CandidateView> candidate(ServerPlayer player) {

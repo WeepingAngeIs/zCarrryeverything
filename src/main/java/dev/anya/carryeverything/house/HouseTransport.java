@@ -42,6 +42,23 @@ public final class HouseTransport {
     }
 
     public record OccupantMove(UUID player, Vec3 from, Vec3 to, AABB bounds) {}
+    private record NativeState(ServerPlayer player, Vec3 position, Vec3 velocity, float fallDistance,
+                               boolean onGround, boolean verticalBelow, boolean horizontalCollision,
+                               boolean verticalCollision, boolean minorHorizontalCollision,
+                               Optional<BlockPos> supportingBlock) {
+        static NativeState capture(ServerPlayer player) {
+            return new NativeState(player, player.position(), player.getDeltaMovement(), player.fallDistance,
+                    player.onGround(), player.verticalCollisionBelow, player.horizontalCollision,
+                    player.verticalCollision, player.minorHorizontalCollision, player.mainSupportingBlockPos);
+        }
+        void restore() {
+            player.setPos(position); player.setDeltaMovement(velocity); player.fallDistance = fallDistance;
+            player.setOnGround(onGround); player.verticalCollisionBelow = verticalBelow;
+            player.horizontalCollision = horizontalCollision; player.verticalCollision = verticalCollision;
+            player.minorHorizontalCollision = minorHorizontalCollision; player.mainSupportingBlockPos = supportingBlock;
+            player.connection.resetPosition();
+        }
+    }
 
     /** Opaque and immutable; a preflight mask is never a committable move. */
     public static final class MovePlan {
@@ -243,18 +260,22 @@ public final class HouseTransport {
             return true;
         }
         Vec3 oldOrigin = body.position();
-        List<ServerPlayer> translated = new ArrayList<>();
+        Map<UUID, NativeState> before = new LinkedHashMap<>();
+        for (OccupantMove move : fresh.occupants) {
+            ServerPlayer player = level.getServer().getPlayerList().getPlayer(move.player());
+            if (player == null || player.level() != level) return false;
+            before.put(move.player(), NativeState.capture(player));
+        }
         body.setPos(plan.to);
         try {
             for (OccupantMove move : fresh.occupants) {
                 ServerPlayer player = level.getServer().getPlayerList().getPlayer(move.player());
                 if (player == null || player.level() != level) throw new IllegalStateException("Occupant disappeared during commit");
-                translated.add(player);
-                boolean grounded = player.onGround(); float fallDistance = player.fallDistance; Vec3 velocity = player.getDeltaMovement();
+                NativeState original = before.get(move.player());
                 HouseCollisions.withoutOwnBody(body.token(), () -> { player.move(MoverType.SELF, delta); return null; });
                 if (player.position().distanceToSqr(move.to()) > 1.0E-8) throw new IllegalStateException("Native collision disagreed with the movement plan");
-                player.setDeltaMovement(velocity); player.fallDistance = fallDistance;
-                if (grounded && HouseCollisions.supports(body, player.getBoundingBox())) {
+                player.setDeltaMovement(original.velocity()); player.fallDistance = original.fallDistance();
+                if (original.onGround() && HouseCollisions.supports(body, player.getBoundingBox())) {
                     player.setOnGround(true); player.verticalCollisionBelow = true;
                 }
                 // Shift vanilla's accepted movement baseline only by our already
@@ -263,9 +284,7 @@ public final class HouseTransport {
             }
         } catch (RuntimeException failure) {
             body.setPos(oldOrigin);
-            for (ServerPlayer player : translated) for (OccupantMove move : fresh.occupants) if (move.player().equals(player.getUUID())) {
-                player.setPos(move.from()); player.connection.resetPosition();
-            }
+            for (NativeState original : before.values()) if (original.player().level() == level && !original.player().isRemoved()) original.restore();
             state.freezeReason = "Native movement failed; the house remains safely parked";
             body.setFrozen(true);
             CarryEverything.LOGGER.warn("House {} movement froze without releasing custody: {}", body.token(), failure.toString());

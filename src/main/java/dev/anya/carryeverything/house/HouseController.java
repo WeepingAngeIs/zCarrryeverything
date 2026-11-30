@@ -226,7 +226,7 @@ public final class HouseController implements AssemblyBridge {
         boolean partial=AssemblyCustodyService.status(actor).map(s->s.phase()==AssemblyCustodyService.AssemblyPhase.PLACING).orElse(false);
         Set<UUID> arriving=new HashSet<>();
         if(!partial&&body!=null&&!body.isRemoved())for(ServerPlayer p:HouseTransport.occupants(body))arriving.add(p.getUUID());
-        for(Entity entity:actor.level().getEntities(null,hull(target,view.size()).deflate(0.002),Entity::isAlive)){
+        for(Entity entity:actor.level().getEntities((Entity)null,hull(target,view.size()).deflate(0.002),Entity::isAlive)){
             if(entity instanceof HouseBodyEntity h&&view.token().equals(h.token()))continue;
             if(arriving.contains(entity.getUUID()))continue;
             return "An unrelated occupant or house is inside the destination boundary.";
@@ -237,7 +237,7 @@ public final class HouseController implements AssemblyBridge {
             for (var cell : view.cells()) {
                 BlockPos pos = destination.offset(cell.offset());
                 if (!actor.level().hasChunkAt(pos)) return "The placement recovery area must already be loaded.";
-                if (!actor.level().getEntities(null, new AABB(pos).deflate(0.002), e -> e.isAlive()
+                if (!actor.level().getEntities((Entity)null, new AABB(pos).deflate(0.002), e -> e.isAlive()
                         && (!(e instanceof HouseBodyEntity h)||!view.token().equals(h.token()))).isEmpty())
                     return "An occupant blocks an unfinished destination cell.";
             }

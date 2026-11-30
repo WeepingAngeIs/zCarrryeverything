@@ -367,6 +367,8 @@ def confirm_house(fixture: HouseFixture, a: native.Client, count: int, source_re
     native.require(len(markers) == count and all(cell["block"] == RESERVATION and cell.get("reservationToken") == token
                    and cell.get("reservationRole") == "SOURCE" for cell in markers), "Captured source lacks complete independent reservation witnesses")
     native.require(len({cell["reservationReceipt"] for cell in markers}) == count, "Source reservation receipts are duplicated")
+    native.require({cell["reservationIndex"] for cell in markers} == set(range(count)),
+                   "Source reservation indices do not independently cover every captured cell exactly once")
     native.require(len(state["houseBodyEntity"]["cells"]) == count and len(state["houseBodyView"]["cells"]) == count,
                    "Collision body differs from authoritative custody view")
     native.require(not state["houses"]["CarryA"]["flying"], "Carry movement unexpectedly uses Creative flight")
