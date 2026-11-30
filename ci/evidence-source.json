@@ -1,0 +1,14 @@
+{
+  "runId": 46536118185,
+  "commit": "188d6d329f7489ca19957445095e6af5af5423c7",
+  "artifacts": {
+    "carryeverything-evidence-46536118185": 15435126902,
+    "carryeverything-verified-jar-46536118185": 15435345270,
+    "carryeverything-visual-evidence-46536118185": 15434207894,
+    "carryeverything-house-visual-evidence-46536118185": 15433898170,
+    "carryeverything-carryonTest-46536118185": 15434036950,
+    "carryeverything-ftbTest-46536118185": 15433179406,
+    "carryeverything-opacTest-46536118185": 15434606374
+  },
+  "preservedFailedStartupArtifact": 15434911805
+}

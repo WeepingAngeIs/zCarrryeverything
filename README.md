@@ -66,6 +66,11 @@ Carry Everything works independently. The dedicated glove separates new pickup f
 
 ## Hosted verification
 
+The [verified development checkpoint](docs/verification-46536118185.md) records
+the exact tested JAR, completed gameplay results, original screenshot scopes,
+performance measurements and remaining gaps. Evidence-only collection keeps
+its packaging run separate from the original build and gameplay run.
+
 All compilation, unit tests, game launches and network acceptance run on standard `ubuntu-24.04` GitHub-hosted runners through `.github/workflows/verify.yml`. The final player JAR excludes the test mod. The workflow records binary SHA-256, byte size, archive inspection, commit and run ID.
 
 GameTests are explicitly server-side mock-actor checks. The separate network harness logs real TCP sessions and production packets for four players; it does not render Minecraft and does not establish actual Fae/Origins or full Cobblemon-pack compatibility. The 100-carried-entity profile uses live registered fixture entities and production admin seating commands, not 100 connected players. Consult the final run's reports for observed results rather than treating the presence of a test as a passing result.
