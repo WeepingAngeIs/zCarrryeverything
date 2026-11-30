@@ -1,0 +1,11 @@
+{
+  "name": "carry-everything-hosted-network-check",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Real localhost Minecraft 1.21.1 protocol clients for hosted CI only",
+  "license": "UNLICENSED",
+  "engines": { "node": ">=22" },
+  "dependencies": {
+    "minecraft-protocol": "1.68.0"
+  }
+}

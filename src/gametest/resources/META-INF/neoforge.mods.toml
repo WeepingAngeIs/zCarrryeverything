@@ -1,0 +1,16 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="carryeverything_test"
+version="0.1.0"
+displayName="Carry Everything CI Fixtures"
+description='''Test-only fixtures. Excluded from the player-facing Carry Everything JAR.'''
+
+[[dependencies.carryeverything_test]]
+modId="carryeverything"
+type="required"
+versionRange="[0,)"
+ordering="AFTER"
+side="BOTH"

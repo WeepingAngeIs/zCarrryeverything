@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [{"item":"minecraft:leather"},{"item":"minecraft:leather"},{"item":"minecraft:string"}],
+  "result": {"id":"carryeverything:carry_glove", "count":1}
+}

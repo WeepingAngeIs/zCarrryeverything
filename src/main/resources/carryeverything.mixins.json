@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.anya.carryeverything.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": ["EntityDimensionMixin", "ServerPlayerDimensionMixin"],
+  "injectors": {"defaultRequire": 1}
+}

@@ -1,0 +1,138 @@
+package dev.anya.carryeverything.test;
+
+import com.mojang.authlib.GameProfile;
+import dev.anya.carryeverything.block.BlockCarryService;
+import dev.anya.carryeverything.carry.CarryManager;
+import java.util.List;
+import java.util.UUID;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.animal.Pig;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.common.util.FakePlayerFactory;
+import net.neoforged.neoforge.gametest.GameTestHolder;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+
+/**
+ * Server-side gameplay-entry regression checks. These intentionally use mock
+ * actors and are not evidence of login, client rendering, or multiplayer input.
+ * The separate network probe covers actual connected ServerPlayers.
+ */
+@GameTestHolder(CarryTestMod.MOD_ID)
+@PrefixGameTestTemplate(false)
+public final class CarryEntryGameTests {
+    private CarryEntryGameTests() {}
+
+    @GameTest(template = "empty", timeoutTicks = 80)
+    public static void vanilla_entity_is_carried_through_player_interaction(GameTestHelper helper) {
+        ServerPlayer player = actor(helper);
+        Pig pig = helper.spawn(EntityType.PIG, new BlockPos(3, 1, 2));
+        pig.setNoAi(true);
+        player.interactOn(pig, InteractionHand.MAIN_HAND);
+        CarryManager manager = CarryManager.get(helper.getLevel().getServer());
+        helper.assertTrue(manager.isCarried(pig), "Glove Player.interactOn did not reach the carry handler");
+        helper.assertTrue(player.getUUID().equals(manager.carrierOf(pig)), "Pig has the wrong carrier");
+        helper.assertTrue(pig.isPassenger(), "Carried pig lacks its actual seat passenger relationship");
+        manager.detachAffected(pig, false);
+        helper.assertTrue(!pig.isPassenger(), "Detach retained a stale passenger relationship");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 80)
+    public static void registered_modded_fixture_uses_same_interaction(GameTestHelper helper) {
+        ServerPlayer player = actor(helper);
+        CarryTestMod.FixturePig pig = helper.spawn(CarryTestMod.FIXTURE_PIG.get(), new BlockPos(3, 1, 2));
+        pig.setNoAi(true);
+        player.interactOn(pig, InteractionHand.MAIN_HAND);
+        CarryManager manager = CarryManager.get(helper.getLevel().getServer());
+        helper.assertTrue(manager.isCarried(pig), "Configured non-minecraft entity did not attach");
+        manager.detachAffected(pig, false);
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 80)
+    public static void earlier_protection_event_cancels_entity_carry(GameTestHelper helper) {
+        ServerPlayer player = actor(helper);
+        Pig pig = helper.spawn(EntityType.PIG, new BlockPos(3, 1, 2));
+        pig.setNoAi(true);
+        pig.addTag("carry-ci-denied");
+        player.interactOn(pig, InteractionHand.MAIN_HAND);
+        CarryManager manager = CarryManager.get(helper.getLevel().getServer());
+        helper.assertTrue(!manager.isCarried(pig) && !pig.isPassenger(), "Canceled interaction bypassed protection");
+        pig.removeTag("carry-ci-denied");
+        player.interactOn(pig, InteractionHand.MAIN_HAND);
+        helper.assertTrue(manager.isCarried(pig), "Uncanceled paired interaction did not attach");
+        manager.detachAffected(pig, false);
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 80)
+    public static void bedrock_is_unchanged_at_block_interaction_entry(GameTestHelper helper) {
+        ServerPlayer player = actor(helper);
+        BlockPos pos = helper.absolutePos(new BlockPos(3, 1, 2));
+        helper.getLevel().setBlock(pos, Blocks.BEDROCK.defaultBlockState(), 3);
+        clickBlock(player, pos);
+        helper.assertTrue(helper.getLevel().getBlockState(pos).is(Blocks.BEDROCK), "Bedrock was removed");
+        helper.assertTrue(!BlockCarryService.hasBlock(player), "Bedrock entered custody");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 80)
+    public static void wrong_tool_cannot_pick_up_obsidian(GameTestHelper helper) {
+        ServerPlayer player = actor(helper);
+        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.WOODEN_PICKAXE));
+        player.setItemInHand(InteractionHand.OFF_HAND, NetworkFixture.glove());
+        BlockPos pos = helper.absolutePos(new BlockPos(3, 1, 2));
+        helper.getLevel().setBlock(pos, Blocks.OBSIDIAN.defaultBlockState(), 3);
+        clickBlock(player, pos);
+        helper.assertTrue(helper.getLevel().getBlockState(pos).is(Blocks.OBSIDIAN), "Wrong tool removed obsidian");
+        helper.assertTrue(!BlockCarryService.hasBlock(player), "Wrong tool acquired obsidian");
+        BlockCarryService.cancelPickup(player);
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 80)
+    public static void survival_spawner_pickup_fails_closed(GameTestHelper helper) {
+        ServerPlayer player = actor(helper);
+        BlockPos pos = helper.absolutePos(new BlockPos(3, 1, 2));
+        helper.getLevel().setBlock(pos, Blocks.SPAWNER.defaultBlockState(), 3);
+        clickBlock(player, pos);
+        helper.assertTrue(helper.getLevel().getBlockState(pos).is(Blocks.SPAWNER), "Survival player removed a spawner");
+        helper.assertTrue(!BlockCarryService.hasBlock(player), "Survival spawner entered custody");
+        helper.succeed();
+    }
+
+    private static ServerPlayer actor(GameTestHelper helper) {
+        ServerPlayer player = FakePlayerFactory.get(helper.getLevel(),
+                new GameProfile(UUID.randomUUID(), "CarryEntryTest"));
+        player.setGameMode(GameType.SURVIVAL);
+        Vec3 pos = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(1, 1, 2)));
+        player.setPos(pos.x, pos.y, pos.z);
+        player.setItemInHand(InteractionHand.MAIN_HAND, NetworkFixture.glove());
+        player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+        CarryManager manager = CarryManager.get(helper.getLevel().getServer());
+        manager.configure(new CarryManager.Rules(16, 16, true, false, true, 4, 8,
+                List.of(), List.of("minecraft:ender_dragon", "minecraft:wither"), 0.08F));
+        return player;
+    }
+
+    private static void clickBlock(ServerPlayer player, BlockPos pos) {
+        Vec3 hit = Vec3.atCenterOf(pos).add(-0.5, 0, 0);
+        Vec3 delta = hit.subtract(player.getEyePosition());
+        player.setYRot((float) (Math.toDegrees(Math.atan2(delta.z, delta.x)) - 90));
+        player.setXRot((float) -Math.toDegrees(Math.atan2(delta.y, Math.hypot(delta.x, delta.z))));
+        player.gameMode.useItemOn(player, player.level(), player.getMainHandItem(), InteractionHand.MAIN_HAND,
+                new BlockHitResult(hit, Direction.WEST, pos, false));
+    }
+}

@@ -1,0 +1,58 @@
+package dev.anya.carryeverything.block;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.neoforged.fml.ModList;
+
+/** Explicit adapters are required for detected claim providers, in addition to vanilla event checks. */
+public final class ClaimProtection {
+    public static final List<String> KNOWN_CLAIM_MODS = List.of("ftbchunks", "openpartiesandclaims", "flan", "claimchunk", "griefdefender");
+    @FunctionalInterface
+    public interface Adapter {
+        boolean mayMove(ServerPlayer actor, ServerLevel level, BlockPos position,
+                        CarryBlockPermissionEvent.Operation operation);
+    }
+    private static final Map<String, Adapter> ADAPTERS = new HashMap<>();
+
+    private ClaimProtection() {}
+
+    public static synchronized void registerAdapter(String modId, Adapter adapter) {
+        if (modId == null || modId.isBlank() || adapter == null) throw new IllegalArgumentException("Claim adapter is required");
+        if (ADAPTERS.putIfAbsent(modId, adapter) != null) throw new IllegalStateException("Claim adapter already registered: " + modId);
+    }
+
+    public static String denial(ServerPlayer actor, ServerLevel level, BlockPos position,
+                                CarryBlockPermissionEvent.Operation operation, List<String> claimModIds) {
+        java.util.Set<String> providers = new java.util.LinkedHashSet<>(KNOWN_CLAIM_MODS);
+        providers.addAll(claimModIds);
+        for (String modId : providers) {
+            if (!ModList.get().isLoaded(modId)) continue;
+            Adapter adapter = ADAPTERS.get(modId);
+            if (adapter == null) return "Block carrying is unavailable until a verified claim adapter is installed for " + modId + ".";
+            try {
+                if (!adapter.mayMove(actor, level, position, operation)) return "The claim does not allow this block move.";
+            } catch (RuntimeException ex) {
+                return "The claim provider could not verify this block move.";
+            }
+        }
+        return null;
+    }
+
+    /** Reusable for entity seats: an unverified claim provider cannot be bypassed by carrying its mobs. */
+    public static String entityDenial(ServerPlayer actor, Entity target) {
+        return entityDenial(actor, target, KNOWN_CLAIM_MODS);
+    }
+
+    public static String entityDenial(ServerPlayer actor, Entity target, List<String> configuredProviders) {
+        if (!(target.level() instanceof ServerLevel level) || actor.level() != level
+                || !level.mayInteract(actor, target.blockPosition())) return "World protection denies this entity interaction.";
+        String atTarget = denial(actor, level, target.blockPosition(), CarryBlockPermissionEvent.Operation.ENTITY_INTERACT, configuredProviders);
+        if (atTarget != null) return atTarget;
+        return denial(actor, level, actor.blockPosition(), CarryBlockPermissionEvent.Operation.ENTITY_INTERACT, configuredProviders);
+    }
+}

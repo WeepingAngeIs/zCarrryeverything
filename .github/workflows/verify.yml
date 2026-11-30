@@ -1,0 +1,75 @@
+name: Carry Everything hosted verification
+on:
+  push:
+    branches: ['work/carry-everything-*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: carry-verification-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile, unit tests, and package
+        run: ./gradlew --no-daemon build compileGametestJava
+      - name: Server gameplay tests
+        run: ./gradlew --no-daemon runGameTestServer
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Real network multiplayer acceptance
+        run: |
+          npm --prefix ci install --ignore-scripts --no-audit --no-fund
+          bash ci/run-network-tests.sh
+      - name: Record exact binary provenance
+        if: success()
+        shell: bash
+        run: |
+          mkdir -p build/evidence
+          sha256sum build/libs/carryeverything-*.jar > build/evidence/SHA256SUMS.txt
+          python3 - <<'PY'
+          import json, os, pathlib, zipfile
+          rows=[]
+          for p in sorted(pathlib.Path('build/libs').glob('*.jar')):
+              with zipfile.ZipFile(p) as z:
+                  bad=z.testzip()
+                  if bad: raise SystemExit(f'corrupt entry: {bad}')
+                  if any('carryeverything_test' in n or '/gametest/' in n for n in z.namelist()):
+                      raise SystemExit('test harness leaked into deliverable')
+                  rows.append({'file':p.name,'bytes':p.stat().st_size,'entries':len(z.namelist())})
+          pathlib.Path('build/evidence/provenance.json').write_text(json.dumps({'commit':os.environ['GITHUB_SHA'],'run_id':os.environ['GITHUB_RUN_ID'],'runner':'ubuntu-24.04 standard GitHub-hosted','artifacts':rows},indent=2))
+          PY
+      - name: Preserve logs and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: carryeverything-evidence-${{ github.run_id }}
+          if-no-files-found: warn
+          path: |
+            build/reports/
+            build/test-results/
+            build/gametest-server/logs/
+            build/network-server/logs/
+            build/evidence/
+            build/network-evidence/
+      - name: Exact verified test JAR
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: carryeverything-verified-jar-${{ github.run_id }}
+          if-no-files-found: error
+          path: |
+            build/libs/carryeverything-*.jar
+            build/evidence/SHA256SUMS.txt
+            build/evidence/provenance.json
