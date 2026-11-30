@@ -31,6 +31,7 @@ RUN = BUILD / "client-probe-server"
 EVIDENCE = BUILD / "client-evidence"
 PASSWORD = "carry-ci-local-only"
 PROFILE = os.environ.get("CARRY_CLIENT_PROFILE", "standalone")
+SUITE = os.environ.get("CARRY_CLIENT_SUITE", "carry")
 
 
 def save(path: Path, data: Any) -> None:
@@ -243,6 +244,13 @@ def prepared_world() -> None:
         "generate-structures=false", "allow-flight=false", "max-tick-time=60000",
         "motd=Isolated Carry Everything rendered client CI", "",
     ]), encoding="utf-8")
+    if SUITE == "house":
+        config = RUN / "carry-real-client-world" / "serverconfig" / "carryeverything-server.toml"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text("\n".join([
+            "[housePrototype]", "enabled = true", "maximumBlocks = 64", "maximumAxis = 8",
+            "maximumPickupTicks = 12000", "previewLifetimeTicks = 600", "",
+        ]), encoding="utf-8")
     for suffix in ("a", "b"):
         directory = BUILD / ("client-probe-" + suffix)
         directory.mkdir(parents=True, exist_ok=True)
@@ -599,15 +607,17 @@ def main() -> int:
         raise SystemExit("This harness only runs on GitHub Actions; no local build or launch.")
     if not os.environ.get("DISPLAY"):
         raise SystemExit("Run this Actions harness under xvfb-run; actual rendering is required.")
-    if PROFILE not in {"standalone", "ftbTest", "carryonTest"}:
+    if PROFILE not in {"standalone", "ftbTest", "carryonTest", "opacTest"}:
         raise SystemExit("Unknown optional client profile " + PROFILE)
+    if SUITE not in {"carry", "house"}:
+        raise SystemExit("Unknown rendered client suite " + SUITE)
     workspace = Path(os.environ.get("GITHUB_WORKSPACE", "")).resolve()
     require(workspace == ROOT, "Client harness must run at its checked-out Actions workspace")
     for directory in (EVIDENCE, RUN, BUILD / "client-probe-a", BUILD / "client-probe-b"):
         if directory.exists():
             shutil.rmtree(directory)
     EVIDENCE.mkdir(parents=True)
-    report = {"status": "running", "profile": PROFILE, "commit": os.environ.get("GITHUB_SHA"),
+    report = {"status": "running", "profile": PROFILE, "suite": SUITE, "commit": os.environ.get("GITHUB_SHA"),
               "runId": os.environ.get("GITHUB_RUN_ID"), "runner": os.environ.get("RUNNER_OS"),
               "requestedNeoForgeClients": 2, "realNeoForgeClients": 0, "rendered": False, "allowFlight": False,
               "viewSettings": {"serverDistance": 6, "carrierClientDistance": 2, "observerClientDistance": 6, "simulationDistance": 2,
@@ -615,6 +625,9 @@ def main() -> int:
               "entryPoints": ["native QuickPlay multiplayer", "KeyMapping", "MultiPlayerGameMode", "ordinary client commands"],
               "notCovered": ["Fae/Origins mod integration", "100 connected players", "house carrying", "human visual judgment", "FTB claim controls"],
               "checks": [], "clients": {}, "screenshots": [], "lifecycle": {}}
+    if SUITE == "house":
+        report["notCovered"].remove("house carrying")
+        report["notCovered"].extend(["larger or chunk-scale house capacity", "arbitrary modded block entities", "live mechanics while a house moves"])
     save(EVIDENCE / "report.json", report)
     prepared_world()
     environment = os.environ.copy()
@@ -624,6 +637,53 @@ def main() -> int:
     server = None
     server_log = None
     rcon = None
+    restart_count = 0
+
+    def restart_session() -> tuple[Rcon, Client, Client]:
+        """A real normal stop/relaunch of the same fixture world, without preparation or resets."""
+        nonlocal server, server_log, rcon, clients, restart_count
+        restart_count += 1
+        suffix = "before-restart-" + str(restart_count)
+        trace("stage", name="normal-client-and-server-restart", restart=restart_count)
+        old_clients = {}
+        for client in reversed(clients):
+            old_clients[client.name] = client.shutdown()
+            old_clients[client.name]["processPid"] = client.process.pid
+            require(old_clients[client.name]["normalQuit"], "Client did not close normally before restart: " + client.name)
+            log = EVIDENCE / (client.name + ".log")
+            if log.exists():
+                log.replace(EVIDENCE / (client.name + "-" + suffix + ".log"))
+            control = EVIDENCE / "control" / client.name
+            if control.exists():
+                control.replace(EVIDENCE / "control" / (client.name + "-" + suffix))
+            logs = client.directory / "logs"
+            if logs.exists():
+                shutil.copytree(logs, EVIDENCE / ("logs-" + suffix) / client.name, dirs_exist_ok=True)
+        require(server is not None and rcon is not None, "No running fixture server to restart")
+        rcon.command("stop", fence=False)
+        server.wait(timeout=45)
+        require(server.returncode == 0, "Dedicated fixture server did not stop normally before restart")
+        rcon.close()
+        rcon = None
+        if server_log is not None:
+            server_log.close()
+        if (RUN / "logs").exists():
+            shutil.copytree(RUN / "logs", EVIDENCE / ("logs-" + suffix) / "server", dirs_exist_ok=True)
+        restart_observation = {"index": restart_count, "clients": old_clients, "oldServerPid": server.pid,
+                    "serverExitCode": server.returncode, "normalStop": True, "sameWorld": True, "preparedAgain": False}
+        report["lifecycle"].setdefault("restarts", []).append(restart_observation)
+        save(EVIDENCE / "report.json", report)
+        server_log = (EVIDENCE / ("dedicated-server-after-restart-" + str(restart_count) + ".log")).open("w", encoding="utf-8")
+        server = subprocess.Popen(["bash", str(BUILD / "moddev" / "runClientProbeServer.sh")],
+                                  cwd=ROOT, env=environment, stdout=server_log, stderr=subprocess.STDOUT, start_new_session=True)
+        restart_observation["newServerPid"] = server.pid
+        wait_port(server)
+        rcon = Rcon()
+        clients = [Client("CarryA", "a", environment), Client("CarryB", "b", environment)]
+        restart_observation["newClientPids"] = {client.name: client.process.pid for client in clients}
+        save(EVIDENCE / "report.json", report)
+        return rcon, clients[0], clients[1]
+
     try:
         trace("stage", name="prepare-native-launch-scripts")
         with (EVIDENCE / "prepare.log").open("w", encoding="utf-8") as output:
@@ -639,8 +699,26 @@ def main() -> int:
         rcon = Rcon()
         clients.append(Client("CarryA", "a", environment))
         clients.append(Client("CarryB", "b", environment))
-        run_suite(rcon, clients[0], clients[1], report)
-        run_visual_stress(rcon, clients[0], clients[1], report)
+        if SUITE == "house":
+            from house_client_probe import run_house_suite
+            run_house_suite(rcon, clients[0], clients[1], report, restart_session)
+        else:
+            run_suite(rcon, clients[0], clients[1], report)
+            reused_run = os.environ.get("CARRY_REUSE_100_RUN")
+            if reused_run:
+                require(reused_run == "46520685887", "Only the pinned inspected 100-entity evidence run may be reused")
+                report["reusedEvidence"] = [{
+                    "scenario": "100 live carried pigs in four branching combs; two connected players",
+                    "runId": reused_run, "commit": "c198105585733f0efb25409ff2a177a769e146c8",
+                    "actionsRun": "https://github.com/WeepingAngeIs/zCarrryeverything/actions/runs/" + reused_run,
+                    "packagedJar": {"file": "carryeverything-0.1.0-alpha.1.jar",
+                                    "sha256": "76c76bf74c3f3f8358d141965b309354f11e39588cbbc9c0547e4fe2febb5dc0"},
+                    "scope": "Original inspected historical screenshots and counts; these do not test or depict the current JAR",
+                }]
+                trace("stage", name="reuse-inspected-100-entity-visual-evidence", runId=reused_run)
+                save(EVIDENCE / "report.json", report)
+            else:
+                run_visual_stress(rcon, clients[0], clients[1], report)
         report["status"] = "passed"
     except Exception as error:
         report["status"] = "failed"

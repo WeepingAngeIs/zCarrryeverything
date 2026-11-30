@@ -110,6 +110,7 @@ public final class BlockCarryService {
     public static Rules rules() { return rules; }
 
     public static Result beginPickup(ServerPlayer player, BlockPos pos, Direction face) {
+        if (AssemblyCustodyService.hasCustody(player)) return Result.no("Resolve or place your house custody before picking up a block.");
         String coexistence=dev.anya.carryeverything.compat.CarryOnCompat.denial(player,player);
         if(coexistence!=null)return Result.no(coexistence);
         if (!rules.enabled()) return Result.no("Block carrying is disabled by the server.");
@@ -451,6 +452,8 @@ public final class BlockCarryService {
 
     /** Pending/ambiguous world locations cannot be recaptured into a second custody token. */
     public static String reservationDenial(ServerLevel level, BlockPos pos) {
+        String assembly = CustodyReservations.denial(level, pos);
+        if (assembly != null) return assembly;
         try {
             String dimension = level.dimension().location().toString();
             for (var entry : BlockCustodyJournal.get(level.getServer()).entries()) {
@@ -497,11 +500,11 @@ public final class BlockCarryService {
                 ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
         return hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(pos);
     }
-    private static CompoundTag snapshotData(ServerLevel level, BlockPos pos) {
+    static CompoundTag snapshotData(ServerLevel level, BlockPos pos) {
         BlockEntity be = level.getBlockEntity(pos);
         return be == null ? new CompoundTag() : be.saveWithFullMetadata(level.registryAccess());
     }
-    private static CompoundTag stablePickupData(CompoundTag data) {
+    static CompoundTag stablePickupData(CompoundTag data) {
         CompoundTag stable = data.copy();
         // Only documented vanilla timers may change during the wait. Items, components,
         // spawner entity data, locks and configuration remain part of the comparison.
@@ -516,12 +519,12 @@ public final class BlockCarryService {
         }
         return stable;
     }
-    private static CompoundTag relocatedData(CompoundTag saved, BlockPos pos) {
+    static CompoundTag relocatedData(CompoundTag saved, BlockPos pos) {
         CompoundTag data = saved.copy();
         if (!data.isEmpty()) { data.putInt("x", pos.getX()); data.putInt("y", pos.getY()); data.putInt("z", pos.getZ()); }
         return data;
     }
-    private static void restoreData(ServerLevel level, BlockPos pos, CompoundTag saved) {
+    static void restoreData(ServerLevel level, BlockPos pos, CompoundTag saved) {
         if (saved.isEmpty()) return;
         CompoundTag data = relocatedData(saved, pos);
         BlockEntity be = level.getBlockEntity(pos);
@@ -535,7 +538,7 @@ public final class BlockCarryService {
     private static void removeWithoutDrops(ServerLevel level, BlockPos pos) {
         level.removeBlockEntity(pos); level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL | Block.UPDATE_SUPPRESS_DROPS);
     }
-    private static BlockState decodeState(ServerLevel level, CompoundTag saved) {
+    static BlockState decodeState(ServerLevel level, CompoundTag saved) {
         BlockState decoded = NbtUtils.readBlockState(level.registryAccess().lookupOrThrow(Registries.BLOCK), saved);
         if (decoded.isAir()) throw new IllegalStateException("Stored block state is unavailable");
         return decoded;
@@ -544,7 +547,7 @@ public final class BlockCarryService {
         return server.getLevel(ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse(id)));
     }
     private static boolean hasTag(BlockState state, String tag) { return state.is(TagKey.create(Registries.BLOCK, ResourceLocation.parse(tag))); }
-    private static boolean matches(BlockState state, List<String> selectors) {
+    static boolean matches(BlockState state, List<String> selectors) {
         String id = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
         for (String selector : selectors) {
             try { if (selector.startsWith("#") ? hasTag(state, selector.substring(1)) : selector.equals(id)) return true; }
@@ -552,7 +555,7 @@ public final class BlockCarryService {
         }
         return false;
     }
-    private static int serializedSize(CompoundTag tag) throws IOException {
+    static int serializedSize(CompoundTag tag) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (DataOutputStream out = new DataOutputStream(bytes)) { NbtIo.write(tag, out); }
         return bytes.size();

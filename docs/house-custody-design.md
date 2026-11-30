@@ -1,6 +1,6 @@
 # Walking-house prototype: custody and integration contract
 
-**Status: implementation design, not a tested or available house feature.** Production house work remains gated on the core carry network/restart checks. This document specifies the small prototype to implement in this repository and branch after that gate. The existing single-block service and claim adapters are the starting point; their successful compilation does not validate this design.
+**Status: implemented prototype awaiting its hosted gameplay and restart gates.** Core carry passed its hosted network/restart gate before production house work began. This document describes the small opt-in prototype now being integrated in this repository and branch. The existing single-block service and claim adapters are the starting point; their successful tests do not establish house correctness. Consult the evidence report for the exact tests that have subsequently run.
 
 The requested result is a visible structure above a walking carrier, with translated solid collision shapes and an interior in which another connected player can walk. It must eventually become real world blocks again. A display entity, preview, or teleport-only region move does not satisfy that result.
 
@@ -14,7 +14,7 @@ The requested result is a visible structure above a walking carrier, with transl
 | Scan work | Bound visited cells and the frontier separately; stop before exceeding either limit or loading a chunk |
 | Movement | Translation in one dimension; no rotation, portals, riding another carrier, or external teleport while bound |
 | Mechanics while moving | Collision and rendering only; no block ticks, random ticks, inventories, menus, redstone, hoppers, spawning, fluids, or block interaction |
-| Block entities | Only the same vetted vanilla snapshot types accepted by basic carry, including an eligible ordinary Creative-only spawner |
+| Block entities | A subset of basic carry's vetted vanilla types, using exact stable block implementations; includes single chests, barrels, shulker boxes, furnace variants, hopper/dispenser/dropper/brewing stand and eligible ordinary Creative-only spawners |
 | Data | At most 256 KiB per block entity, at most 4 MiB aggregate candidate data, with a bounded journal |
 | Occupants | Explicit player participation plus the versioned house-client capability handshake; a generic NeoForge login is insufficient |
 | Source footprint | Remains reserved by transaction markers until delivery or a verified return completes |
@@ -63,13 +63,15 @@ In particular, the existing single-block source-air reconciliation is **not** ev
 
 `BlockMoveSnapshots` is a narrow facade with an opaque server-side snapshot type. It may expose state, position, verified placer UUID, byte size, and a spawner flag for validation. Its NBT remains package-private within `block/**` and is copied defensively.
 
-The initial snapshot set is the existing supported vanilla chest, barrel, shulker box, furnace variants, hopper, dispenser, dropper, brewing stand, and exact vanilla spawner implementation. Existing unsupported cases remain denied: paired/double structures, fluids/waterlogging, moving machinery, loot-table or locked containers, viewers, unknown attachment/persistent data, and unknown modded block entities. Broad block allow tags do not convert an unknown block entity into a safe implementation.
+The initial snapshot set uses exact vanilla chest, barrel, shulker box, furnace variants, hopper, dispenser, dropper, brewing stand, and spawner block implementations, still subject to the existing safe block-entity codec and provenance rules. A trapped chest's redstone-specific subclass is outside this house subset. Plain structure cells use an exact stable-class allowlist: ordinary blocks, rotated pillars, slabs/stairs, glass/panes and glazed terracotta. A modded plain block still needs the ordinary server allow policy and one of these exact vetted base implementations. Broad block allow tags do not convert an unknown subclass or block entity into a safe implementation.
+
+House selection additionally rejects random-ticking states and any pending block/fluid tick at the selected position. Pistons, rails, redstone mechanisms, growing/decaying terrain, unsupported coupled structures, waterlogging and fluids are not transported. Collision geometry extending outside its own cell and render types the body cannot display are also rejected. These checks intentionally make the first house prototype narrower than basic carry. Existing paired/double structures, loot-table or locked containers, viewers, unknown attachment/persistent data, and unknown modded block entities remain denied.
 
 Preserve the complete final capture-time state and payload, including items and their components, spawner `SpawnData`/`SpawnPotentials`, and ordinary live timers. During the warmup, only the same documented vanilla timer fields may vary without invalidating the candidate. At delivery, coordinates and this mod's receipt/provenance metadata may change; inventory and mechanic payload must not be regenerated or normalized away.
 
 While the structure moves, those block entities are dormant data in custody. The body never exposes them through a menu, item capability, block-entity instance, or spawned entity. Normal mechanics resume only when cells are restored as world blocks.
 
-## Proposed exact public API
+## Public API
 
 The following types belong in `dev.anya.carryeverything.block.AssemblyCustodyService`. Positions and lists are immutable copies. These records contain no inventory or NBT.
 
@@ -132,6 +134,7 @@ public static String transportDenial(ServerPlayer actor, UUID token);
 public static BlockCarryService.Result recordSafePose(
     ServerPlayer actor, UUID token, Vec3 origin
 );
+public static BlockCarryService.Result park(ServerPlayer actor);
 public static void onLogout(ServerPlayer actor);
 public static void onDeath(ServerPlayer actor);
 public static void onServerStopping(MinecraftServer server);
@@ -139,7 +142,7 @@ public static void onServerStopping(MinecraftServer server);
 
 `prepare` is non-destructive. The returned candidate ID is unpredictable, owner-bound, server-held, single-use, and short-lived. It identifies the server's snapshot/proof set, not a client-authored selection. `beginCapture` starts an interruptible effort period and repeats all relevant checks before taking custody. `place` is allowed only for a reconciled `HELD` token owned by the current actor. A body UUID is never accepted as placement authority.
 
-`hasCustody` includes ambiguous, offline, and partially committed entries; journal read failure must deny new incompatible actions. `hasSpawner` likewise fails closed on an unreadable record. `bodyView` returns only a body that is safe to realize from verified custody; it never recreates a complete placeable house from a partial `PLACING` transaction. Status still exposes that transaction's token and recovery reason.
+`hasCustody` includes warmup, ambiguous, offline, and partially committed entries; journal read failure denies new incompatible actions. `hasSpawner` likewise fails closed on an unreadable record. `bodyView` exposes state/shape authentication only for `HELD`, including a frozen disk-loaded entry before explicit recovery. This read-only view never grants movement or placement authority, and it never supplies a complete house from a partial `PLACING` transaction. Status still exposes that transaction's token and recovery reason. `park` retains custody, disables the live session, persists its pose and invokes safe suspension; `recover` rechecks witnesses and current eligibility before publishing a new live session.
 
 ### Required integration bridge
 
@@ -150,6 +153,7 @@ public interface AssemblyBridge {
     String carrierDenial(ServerPlayer actor);
     String captureDenial(ServerPlayer actor, CandidateView candidate,
                          Vec3 initialBodyOrigin);
+    void beforeSourceMutation(MinecraftServer server, UUID token);
     String placementDenial(ServerPlayer actor, BodyView body,
                            BlockPos destinationOrigin);
     String poseDenial(ServerPlayer actor, BodyView body, Vec3 proposedOrigin);
@@ -161,9 +165,9 @@ public interface AssemblyBridge {
 }
 ```
 
-The root bridge owns carry-tree conflicts, consent and client capability, source occupants, the lift path, placement occupants, current body revision, safe parking/ejection, and body lifecycle. `captureDenial` preflights the translation from source to the proposed overhead position before source mutation. `placementDenial` checks the body's occupants and every destination shape before world mutation. `poseDenial` verifies an engine-produced safe translation; it is not a permission for a client to pick a new position.
+The root bridge owns carry-tree conflicts, consent and client capability, source occupants, the lift path, placement occupants, current body revision, safe parking/ejection, and body lifecycle. `captureDenial` preflights the translation from source to the proposed overhead position before source mutation. After `PREPARED` is durable, `beforeSourceMutation` saves each participant's proven ground fallback into player data and flushes that data before any source cell changes; callback failure leaves a source-intact `PREPARED` record. `placementDenial` checks the body's occupants and every destination shape before world mutation and freezes the accepted body. `poseDenial` verifies an engine-produced safe translation; it is not permission for a client to pick a new position.
 
-`publish` realizes exactly one token-bound collision/render body after `HELD` is durable. Duplicate serialized body entities are discarded by token. A loaded body starts frozen until reconciliation. `suspend` freezes the existing solid floor and safely grounds/ejects occupants where possible; if no safe ejection exists, it must keep the parked floor rather than delete it beneath players. It never grants placement authority. `worldPlaced` moves or releases occupants against the verified real-block destination. `retire` removes the old view after the occupants have a safe support path.
+`publish` realizes exactly one token-bound collision/render body after `HELD` is durable. Duplicate serialized body entities are discarded by token. A loaded body starts frozen until reconciliation. `suspend` freezes the existing solid floor and safely grounds/ejects occupants where possible; if capture failed before a body existed, it uses the saved source fallback plan. If no safe ejection exists, it must keep a recovery-only solid floor rather than remove support beneath players. It never grants placement authority. `worldPlaced` moves or releases occupants against the verified real-block destination. `retire` removes the old view after the occupants have a safe support path. Both completion callbacks are idempotent so a committed cleanup can resume.
 
 The engine's proposed surface is `initialize(token, owner, cells, origin)`, `frozen()/setFrozen`, `planTranslation(delta)` returning an immutable revision-bound `MovePlan`, and `commitTranslation(plan)` that rechecks revision and occupants. `HouseCollisions.intersects(level, box, ignoredToken)` and `supports(entity)` provide actual shape checks. The root owns the final shared movement record so collision code and custody do not develop incompatible contracts.
 
@@ -181,7 +185,7 @@ Immediately before the journal's destructive phase, recheck every source and all
 
 `AssemblyCustodyJournal` is a separate bounded, versioned file. Each owner has at most one active or unresolved assembly. Each assembly owns a random transaction token and deterministic ordered cells; each cell has a distinct random receipt UUID. The internal record stores source and destination positions, original placer, exact state/NBT, reservation identity, per-cell progress, and recovery notes. Body serialization never stores another placeable copy.
 
-The proposed marker block entity stores only token, cell index/receipt, source-or-destination role, and format version. It has no inventory payload. Reservation markers are immutable under normal mining, pickup, piston movement, explosion, fluid replacement, and placement. Root's normal `Level.setBlock` integration must deny command or mod replacement of a reserved position unless the call is inside the narrowly scoped, matching custody operation. A broad thread flag that permits arbitrary neighbouring mutation is insufficient.
+The proposed marker block entity stores only token, cell index/receipt, source-or-destination role, and format version. It has no inventory payload and has **empty movement collision**. The old source roof and walls must not trap occupants during the initial lift. Mutation protection is separate from collision: reservation markers are immutable under normal mining, pickup, piston movement, explosion, fluid replacement, and placement. Root's normal `Level.setBlock` integration must deny command or mod replacement of a reserved position unless the call is inside the narrowly scoped, matching custody operation. A broad thread flag that permits arbitrary neighbouring mutation is insufficient.
 
 All marker operations verify token, role, cell, dimension, and exact position. A similar-looking block or another transaction's marker is not a witness. Marker creation/removal is internal to the journaled move and never relaxes the original source/destination claim checks. The ordinary carry service and house scanner must reject reservation markers themselves.
 
@@ -189,18 +193,18 @@ All marker operations verify token, role, cell, dimension, and exact position. A
 
 1. Complete all-cell policy, provenance, effort, shape, occupant, and permission checks.
 2. Persist `PREPARED` with every final snapshot and original placer before destructive mutation. A failed journal write leaves world blocks untouched.
-3. Persist `CAPTURING`; remove each approved source through its normal removal hook without inventory drops, then replace it with this cell's source reservation marker. Unexpected callback mutation stops the operation and locks custody.
-4. Verify every source marker and flush affected source chunks. Only then commit `HELD` and publish the token's body.
+3. Persist the participants' verified fallback ground positions through `beforeSourceMutation`, then persist `CAPTURING`; remove each approved source through its normal removal hook without inventory drops and replace it with this cell's source reservation marker. Unexpected callback mutation stops the operation and locks custody.
+4. Verify every source marker and flush affected source chunks. Only then commit `HELD` and publish the token's body initially at the source origin. The engine recomputes the lift against the real non-colliding markers and moves the body and participating occupants to the overhead pose. Its pre-destructive pure lift plan may ignore only the exact validated selected source cells; ordinary movement has no source-ignore mask.
 5. Forget source provenance only once that cell is positively captured. A proven in-process rollback restores the previously verified placer, never a guessed actor/claim owner.
 
-A crash between source removal and marker placement is an ambiguous gap. The preserved payload remains locked; AIR does not authorize recreating it elsewhere. A restart does not infer all-cell capture from a phase string alone.
+A crash between source removal and marker placement is an ambiguous gap. The preserved payload remains locked; AIR does not authorize recreating it elsewhere. A restart does not infer all-cell capture from a phase string alone. Markers are not a support floor. If the post-capture lift cannot commit, retain the parked solid body and custody until occupants can be grounded safely; do not discard their floor.
 
 ### Placement ordering
 
 1. Require a reconciled `HELD` token, present eligible actor, unchanged dimension, current spawner eligibility, and a frozen/preflighted body.
-2. Check every intended world cell and the enclosing interior for existing blocks, fluids, unsupported neighbours, occupants, border/build limits, loaded chunks, and permission. Evaluate support against the planned complete structure, not a misleading partially installed state. Reject unsupported neighbour-sensitive shapes.
+2. Check every intended world cell and the enclosing interior for existing blocks, fluids, occupants, border/build limits, loaded chunks, and permission. The prototype accepts only the stable implementation subset; any state whose ordinary survival check still requires a missing destination support is rejected. It does not synthesize unverified coupled structures or neighbour mechanics.
 3. Persist `PLACING` with the exact destination and cell progress before placing reservation markers or real blocks. Reserve only already-authorized, empty cells; do not overwrite an existing destination occupant/block.
-4. For each still-owned destination marker, install its saved state and payload, run real placement protection hooks, verify the result, and attach its cell receipt where the vetted block entity supports it. If a hook changes the cell unexpectedly, lock that cell and stop.
+4. For each still-owned destination marker, install its saved state with an empty block entity and run real placement protection hooks before transferring the saved payload. Only after those hooks permit the unchanged cell is the exact payload restored and verified, then its cell receipt and original placer are recorded. If a hook changes the cell unexpectedly, lock that cell and stop. A clean veto can undo only the verified still-empty temporary cell.
 5. Save affected destination chunks before recording delivery in the journal. A cell's durable journal delivery receipt is never recorded before its successful world save barrier. For plain blocks, this journal receipt is required because there is no block-entity field in which to retain a receipt.
 6. When every cell has a conclusive delivered witness, persist `COMMITTED`, release occupants against the real structure, and retire the body. Clean source markers and obsolete destination reservations as a resumable cleanup phase. Only then retire the remaining payload/tombstone.
 
@@ -220,6 +224,8 @@ The source marker is not permission to recreate a delivered destination cell. On
 
 A normal failure that occurs before any real destination cell is installed can remove only verified markers, save that cleanup, and return to `HELD`. Once a destination has been partly delivered, recovery finishes only positively reserved remaining cells. It must not reconstruct the full moving body or offer placement elsewhere.
 
+For a controlled late protection veto, cells positively installed during this live operation are flushed to world storage before their journal delivery bits are committed. That preserves a proof for plain cells as well as block entities. A restart can then finish the still-reserved cells without replenishing a chest from which somebody already removed items. Placed block entities use only the existing `carryeverything:placement_receipt` key, containing that cell's UUID, and the existing `carryeverything.placement_stamp`; no additional inventory metadata is introduced.
+
 This provides conservative exactly-once custody, not a claim of globally atomic Minecraft chunk files and journal writes across power loss. Normal save/restart and deliberate process interruption need hosted tests. A filesystem failure, world rollback, bypassing mod, or administrative edit that destroys witnesses can require manual review. Keep the unresolved payload and a clear status/recovery path; do not add a convenience command that guesses and spawns another house.
 
 ## Spawner checks across the same JAR
@@ -233,6 +239,8 @@ Check actual `ServerPlayer.isCreative()` during preparation, warmup, capture, ev
 ## Lifecycle and recovery controls
 
 Logout/death cancels an uncommitted warmup. Once capture is committed, the journal retains custody; the body is frozen at its last verified safe pose and occupants are grounded through the normal unobtrusive recovery path. No automatic item drop is created. Restart recreates only reconciled `HELD` views, initially frozen, and never silently restores inventory into an ambiguous world position.
+
+The first verified lift pose is checkpointed immediately; subsequent verified movement poses are checkpointed at most 20 ticks apart and on parking/shutdown. A disk-loaded floor is frozen, and saved player positions are never presumed safe simply because a body record exists. Player fallback data is persisted before source mutation, so interrupted capture can ground participants independently of a successful body publication.
 
 `/carry house status` should report token, phase, source/destination, unresolved cells, and the exact next action. `/carry house recover` may reconcile positive witnesses and resume a permitted incomplete operation. It cannot overwrite unknown cells, disregard a new claim owner, convert locked custody to an item, or restore an already delivered inventory. The recovery report must distinguish an unloaded chunk from an actual missing marker, and must not force-load an unbounded region.
 

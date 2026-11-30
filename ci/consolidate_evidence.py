@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +17,8 @@ def digest(path):
 run = os.environ["GITHUB_RUN_ID"]
 commit = os.environ["GITHUB_SHA"]
 base = "https://github.com/WeepingAngeIs/zCarrryeverything"
+historical_commits = {"46515225082": "3a67b17190b324220e69228cb886ce3ebd4a344f",
+                      "46520685887": "c198105585733f0efb25409ff2a177a769e146c8"}
 captures = []
 reports = []
 binaries = []
@@ -30,8 +33,11 @@ for path in sorted(OUT.rglob("*")):
         raise SystemExit("Unexpected private/runtime data in evidence: " + relative)
     if path.suffix.lower() == ".png":
         historical = relative.startswith("prior/")
-        source_run = "46515225082" if historical else run
-        source_commit = "3a67b17190b324220e69228cb886ce3ebd4a344f" if historical else commit
+        match = re.match(r"prior/[^/]*-(\d+)/", relative)
+        if historical and (not match or match.group(1) not in historical_commits):
+            raise SystemExit("Unknown historical capture provenance: " + relative)
+        source_run = match.group(1) if historical else run
+        source_commit = historical_commits[source_run] if historical else commit
         captures.append({"file": relative, "bytes": path.stat().st_size, "sha256": digest(path),
                          "runId": source_run, "commit": source_commit,
                          "runUrl": base + "/actions/runs/" + source_run,
@@ -70,12 +76,14 @@ for report in reports:
 
 index = {"commit": commit, "runId": run, "runUrl": base + "/actions/runs/" + run,
          "jobs": {"verify": os.environ.get("VERIFY_RESULT"), "visual": os.environ.get("VISUAL_RESULT"),
+                  "houseVisual": os.environ.get("HOUSE_VISUAL_RESULT"),
                   "compatibility": os.environ.get("COMPATIBILITY_RESULT")},
          "captures": captures, "reports": reports, "binaries": binaries, "evidenceErrors": errors,
          "boundaries": ["Original PNG bytes are preserved, not illustrated, cropped, or annotated.",
                         "Headless GameTests and protocol-client tests have no screenshot.",
                         "The original 100-entity stress result is a head-seat column from run 46515225082 and has no screenshot.",
                         "A later rendered 100-entity scene is separate visual evidence with its own count, geometry, commit and run.",
+                        "The completed branching 100-pig captures from run 46520685887 are reused unchanged. They show that original alpha.1 build; new house work is separately identified.",
                         "100 carried entities does not mean 100 connected players.",
                         "Only isolated fixture worlds and test identities are used; world/player save data and game assets are excluded."]}
 (OUT / "EVIDENCE-INDEX.json").write_text(json.dumps(index, indent=2) + "\n")

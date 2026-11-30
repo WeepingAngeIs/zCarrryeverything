@@ -32,6 +32,9 @@ jobs:
           javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.world.entity.Entity > build/api-evidence/Entity.javap.txt
           javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.world.entity.player.Player net.minecraft.client.model.HumanoidModel > build/api-evidence/SeatedGeometry.javap.txt
           javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.server.network.ServerGamePacketListenerImpl > build/api-evidence/ServerGamePacketListenerImpl.javap.txt
+          javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.server.level.ServerPlayer > build/api-evidence/ServerPlayer.javap.txt
+          javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.client.player.LocalPlayer net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl > build/api-evidence/MovingHouseClient.javap.txt
+          javap -p -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.network.protocol.game.ServerboundMovePlayerPacket 'net.minecraft.network.protocol.game.ServerboundMovePlayerPacket$Pos' 'net.minecraft.network.protocol.game.ServerboundMovePlayerPacket$PosRot' > build/api-evidence/MovingHousePackets.javap.txt
           javap -p -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.client.Minecraft net.minecraft.client.gui.screens.ConnectScreen net.minecraft.client.multiplayer.resolver.ServerAddress net.minecraft.client.multiplayer.ServerData net.minecraft.client.multiplayer.MultiPlayerGameMode net.minecraft.client.player.LocalPlayer net.minecraft.client.multiplayer.ClientPacketListener net.minecraft.client.KeyMapping net.minecraft.client.Screenshot > build/api-evidence/ClientApi.javap.txt
           javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.client.main.Main net.minecraft.client.quickplay.QuickPlay > build/api-evidence/ClientLaunch.javap.txt
           javap -p -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.world.level.CollisionGetter net.minecraft.world.level.EntityGetter net.minecraft.world.phys.shapes.Shapes > build/api-evidence/CollisionApi.javap.txt
@@ -109,6 +112,7 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: 'true'
           GALLIUM_DRIVER: llvmpipe
           ALSOFT_DRIVERS: 'null'
+          CARRY_REUSE_100_RUN: '46520685887'
         run: xvfb-run -a -s '-screen 0 1600x900x24' python3 ci/client_probe.py
       - uses: actions/upload-artifact@v4
         if: always()
@@ -117,6 +121,43 @@ jobs:
           if-no-files-found: warn
           path: |
             build/client-evidence/
+            build/client-probe-server/logs/
+            build/client-probe-a/logs/
+            build/client-probe-b/logs/
+  rendered_houses:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Prepare software-rendered client display
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 mesa-utils libasound2t64
+      - name: Actual two-client walking-house prototype and OPAC claims
+        env:
+          LIBGL_ALWAYS_SOFTWARE: 'true'
+          GALLIUM_DRIVER: llvmpipe
+          ALSOFT_DRIVERS: 'null'
+          CARRY_CLIENT_PROFILE: opacTest
+          CARRY_CLIENT_SUITE: house
+        run: xvfb-run -a -s '-screen 0 1600x900x24' python3 ci/client_probe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: carryeverything-house-visual-evidence-${{ github.run_id }}
+          if-no-files-found: warn
+          path: |
+            build/client-evidence/
+            build/house-evidence/
             build/client-probe-server/logs/
             build/client-probe-a/logs/
             build/client-probe-b/logs/
@@ -167,7 +208,7 @@ jobs:
             build/reports/
             build/network-evidence/
   evidence_batch:
-    needs: [verify, rendered_clients, compatibility]
+    needs: [verify, rendered_clients, rendered_houses, compatibility]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -194,10 +235,25 @@ jobs:
           run-id: 46515225082
           name: carryeverything-rendered-clients-46515225082
           path: build/evidence-batch/prior/visual-46515225082
+      - name: Reuse the completed 100-entity branching captures
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46520685887
+          name: carryeverything-visual-evidence-46520685887
+          path: build/evidence-batch/prior/visual-46520685887
+      - name: Reuse the core carry checkpoint and its original binary
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46520685887
+          name: carryeverything-verified-jar-46520685887
+          path: build/evidence-batch/prior/binary-46520685887
       - name: Index exact evidence and verify matching binaries
         env:
           VERIFY_RESULT: ${{ needs.verify.result }}
           VISUAL_RESULT: ${{ needs.rendered_clients.result }}
+          HOUSE_VISUAL_RESULT: ${{ needs.rendered_houses.result }}
           COMPATIBILITY_RESULT: ${{ needs.compatibility.result }}
         run: python3 ci/consolidate_evidence.py
       - name: One consolidated evidence batch

@@ -29,7 +29,7 @@ The mod is intended on both NeoForge clients and the server. Dedicated-server cl
 
 A carrier can have a head seat, two optional shoulder seats and a hand slot simultaneously. Each rider may have its own children. The default cap is 16 carried entities per tree; the server can configure up to 100, plus the root. Hands are checked without deleting or replacing equipment. Player participation is required and players can leave independently.
 
-Clearance uses actual body sizes and swept collision checks. A small carrier is allowed to lift a taller rider if the geometry and normal interaction reach fit. A tall head stack cannot fit inside an ordinary two-block doorway; it stops at the last clear position. Hand carries can pass when their combined actual bounds fit. There is no collision bypass or automatic body shrinking.
+Clearance uses actual body sizes, the seated rider's scaled native vehicle attachment, and swept collision checks. A small carrier is allowed to lift a taller rider if the geometry and normal interaction reach fit. A tall head stack cannot fit inside an ordinary two-block doorway; it stops at the last clear position. Hand carries can pass when their combined actual bounds fit. There is no collision bypass or automatic body shrinking.
 
 Root/middle logout and death detach the affected branches. Recovery records and persisted seats protect nonplayer passengers across unload/reload. A failed search for safe ground preserves the passenger on a recovery seat instead of dropping it into a hazard.
 
@@ -70,6 +70,12 @@ All compilation, unit tests, game launches and network acceptance run on standar
 
 GameTests are explicitly server-side mock-actor checks. The separate network harness logs real TCP sessions and production packets for four players; it does not render Minecraft and does not establish actual Fae/Origins or full Cobblemon-pack compatibility. The 100-carried-entity profile uses live registered fixture entities and production admin seating commands, not 100 connected players. Consult the final run's reports for observed results rather than treating the presence of a test as a passing result.
 
-## Later walking-house prototype
+The additional visual job launches **two actual NeoForge clients** with software rendering on the same standard runner. It records original in-game PNGs, their scenario and count observations, commit/run, camera, and a packaged JAR byte-matched to the launched main classes/resources. The visible 100-entity scene uses four outward comb branches of vanilla pigs. It is separate from the earlier headless 100-entity column. See [evidence scope and original captures](docs/evidence.md).
 
-The accepted scope is recorded in [requirements](docs/requirements.md). Forward placement provenance is already tracked for safe spawner eligibility. The complete house system remains behind its later prototype gate until basic carry has reliable gameplay evidence; the configuration toggle by itself does not imply implemented walking houses.
+## Walking-house prototype
+
+The branch now includes an **experimental, disabled-by-default** walking-house implementation. It begins with at most **64 verified blocks**, a default eight-block limit per axis, translation in one dimension, and participating players with the actual house-client handshake. Chunk-scale carrying remains future work pending measurements. The Actions reports, not source presence or the configuration switch, establish what has actually run successfully.
+
+Use `/carry house scan` while looking at a block you placed in a supported authorized claim. The deterministic scanner stops on unknown provenance, protected or unsupported cells, unloaded chunks and the cap. Review its particle preview, correct it with `include`/`exclude` or use an explicit `bounds` fallback, then confirm its server-issued candidate ID. Every selected cell retains the same safety and provenance requirements.
+
+The implementation uses per-block moving collision shapes and a normal walking interior; it does not mount occupants to a seat or grant flight. It keeps inventory and spawner payloads dormant in durable custody until real-block placement. See [prototype controls, limits and recovery](docs/house-prototype.md) and [the custody contract](docs/house-custody-design.md). The earlier alpha.1 core checkpoint and its 100-entity screenshots predate this house implementation.

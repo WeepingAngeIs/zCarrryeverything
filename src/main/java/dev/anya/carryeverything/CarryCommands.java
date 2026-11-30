@@ -39,7 +39,7 @@ public final class CarryCommands {
                 .then(Commands.literal("drop").executes(c -> drop(c.getSource().getPlayerOrException(),false))
                         .then(Commands.literal("all").executes(c -> drop(c.getSource().getPlayerOrException(),true))))
                 .then(Commands.literal("leave").executes(c -> { ServerPlayer p = c.getSource().getPlayerOrException(); CarryManager.get(p.server).detachAffected(p,true); return 1; }))
-                .then(Commands.literal("cancel").executes(c -> { BlockCarryService.cancelPickup(c.getSource().getPlayerOrException()); return 1; }))
+                .then(Commands.literal("cancel").executes(c -> { ServerPlayer p=c.getSource().getPlayerOrException();BlockCarryService.cancelPickup(p);dev.anya.carryeverything.house.HouseController.cancel(p); return 1; }))
                 .then(Commands.literal("recover").executes(c -> { ServerPlayer p = c.getSource().getPlayerOrException(); var result=BlockCarryService.recover(p); CarryManager.get(p.server).recover(p); CarryInteractions.message(p, result.message()); return result.success()?1:0; }))
                 .then(Commands.literal("status").executes(c -> { ServerPlayer p = c.getSource().getPlayerOrException(); var m = CarryManager.get(p.server); c.getSource().sendSuccess(() -> Component.literal("Carry: participation " + p.getPersistentData().getBoolean(CarryManager.ALLOW_KEY) + ", slot " + CarryInteractions.selected(p) + ", children " + m.childrenOf(p).size() + ". " + BlockCarryService.describe(p)), false); return 1; }))
                 .then(Commands.literal("give").requires(s -> s.hasPermission(2)).executes(c -> { c.getSource().getPlayerOrException().getInventory().add(new ItemStack(CarryItems.GLOVE.get())); return 1; }))
@@ -56,6 +56,7 @@ public final class CarryCommands {
                                     try { var result=CarryManager.get(p.server).tryAttachMob(a,b,SeatSlot.parse(StringArgumentType.getString(c,"slot"))); CarryInteractions.message(p,result.message()); return result.success()?1:0; }
                                     catch (IllegalArgumentException e) { CarryInteractions.message(p,e.getMessage()); return 0; }
                                 })))));
+        root.then(dev.anya.carryeverything.house.HouseCommands.node());
         event.getDispatcher().register(root);
     }
     private static int toggle(ServerPlayer player, String key, String value) {
@@ -63,6 +64,7 @@ public final class CarryCommands {
         boolean enable=value.equals("on");
         player.getPersistentData().putBoolean(key,enable);
         if (!enable && key.equals(CarryManager.ALLOW_KEY)) CarryManager.get(player.server).detachAffected(player,true);
+        if(key.equals(CarryManager.ALLOW_KEY))dev.anya.carryeverything.house.HouseController.participationChanged(player);
         if (!enable && key.equals(CarryManager.SHOULDERS_KEY)) {
             var m=CarryManager.get(player.server);
             for (SeatSlot slot : new SeatSlot[]{SeatSlot.LEFT_SHOULDER,SeatSlot.RIGHT_SHOULDER}) {

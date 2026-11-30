@@ -495,21 +495,41 @@ async function attemptPlace (actor = A) {
 async function actualFtbClaims () {
   report.limitations = report.limitations.filter(line => !line.includes('third-party protection'))
   report.limitations.push('The FTB profile tests actual installed FTB Chunks/Teams server permissions with real protocol clients; its graphical interfaces and other claim mods are not tested.')
-  await run('actual-ftb-owner-and-unallied-pickup-paired-controls', async () => {
-    check('all four clients negotiated only implemented optional FTB payloads', Object.values(actors).every(actor => {
+  const protocolReady = () => Object.values(actors).every(actor => {
       const state = actor.client.ftbState
       return state && !state.failed && state.handshake.version === 1 && state.handshake.playChannelsDeclared && state.handshake.firstPlayPayloadSeen && state.general && state.serverId
-    }))
+  })
+  const protocolReadiness = () => Object.fromEntries(Object.values(actors).map(actor => [actor.name, {
+    handshake: actor.client.ftbState?.handshake, general: actor.client.ftbState?.general,
+    serverId: actor.client.ftbState?.serverId, receivedCounts: actor.client.ftbState?.receivedCounts,
+    failed: actor.client.ftbState?.failed
+  }]))
+  const ensureOwnerClaim = async () => {
+    let s = await state()
+    if (!s.ftb.players.CarryA.source.claimed) {
+      A.command('ftbteams party create CarryTest')
+      await ticks(12)
+      A.command('ftbchunks claim')
+      s = await until(v => v.ftb?.players.CarryA.source.claimed && v.ftb.players.CarryA.source.ownerId === v.actors.CarryA.uuid, 'actual owner claim command', 12000)
+    }
+    check('real claim prerequisite belongs to the intended owner', s.ftb.players.CarryA.source.ready && s.ftb.players.CarryA.source.claimed && s.ftb.players.CarryA.source.ownerId === s.actors.CarryA.uuid)
+    return s
+  }
+  await run('actual-ftb-owner-and-unallied-pickup-paired-controls', async () => {
+    // Login readiness does not imply all optional S2C state has arrived yet.
+    try {
+      await until(protocolReady, 'all four clients receive their negotiated initial FTB state')
+    } finally {
+      log('ftb-protocol-readiness', protocolReadiness())
+    }
+    check('all four clients negotiated only implemented optional FTB payloads', protocolReady(), protocolReadiness())
     await setup('block-chest')
     let s = await state()
     check('actual FTB provider is installed and query is ready', !!s.ftb && s.ftb.players.CarryA.source.ready, { ftb: s.ftb })
     check('fresh source chunk starts unclaimed', !s.ftb.players.CarryA.source.claimed)
     check('editable unclaimed land is not an authorized claim', !s.ftb.players.CarryA.sourceHasAuthorizedClaim)
     check('unallied player can edit unclaimed land before claim', s.ftb.players.CarryB.source.blockEditAllowed && s.ftb.players.CarryB.source.blockInteractAllowed)
-    A.command('ftbteams party create CarryTest')
-    await ticks(12)
-    A.command('ftbchunks claim')
-    s = await until(v => v.ftb?.players.CarryA.source.claimed && v.ftb.players.CarryA.source.ownerId === v.actors.CarryA.uuid, 'actual owner claim command', 12000)
+    s = await ensureOwnerClaim()
     const owner = s.ftb.players.CarryA.source, stranger = s.ftb.players.CarryB.source
     await until(() => A.client.ftbState.claims['minecraft:overworld/0/0']?.claimed && A.client.ftbState.general.claimed >= 1, 'owner receives decoded real claim packets')
     check('client claim packet agrees with actual server owner team', A.client.ftbState.claims['minecraft:overworld/0/0'].teamId === owner.teamId)
@@ -533,7 +553,9 @@ async function actualFtbClaims () {
 
   await run('actual-ftb-destination-denial-and-party-member-retry', async () => {
     await setup('ftb-outside')
-    let s = await state()
+    // Establish the real claim independently if the preceding scenario failed
+    // before its setup. Never manufacture provider state in the fixture.
+    let s = await ensureOwnerClaim()
     const policy = s.ftb.players.CarryB
     check('source is editable unclaimed land', policy.outsideSource.ready && !policy.outsideSource.claimed && policy.outsideSource.blockEditAllowed)
     check('editable outside source is not counted as a claim', !policy.outsideHasAuthorizedClaim)

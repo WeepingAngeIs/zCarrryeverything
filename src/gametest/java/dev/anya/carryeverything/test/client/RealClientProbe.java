@@ -337,8 +337,9 @@ public final class RealClientProbe {
         result.addProperty("screen", minecraft.screen == null ? null : minecraft.screen.getClass().getName());
         result.addProperty("connected", minecraft.player != null && minecraft.level != null && minecraft.getConnection() != null);
         result.addProperty("fatal", fatal);
+        result.add("house", JSON.toJsonTree(dev.anya.carryeverything.house.client.HouseClient.observe()));
         JsonObject mods = new JsonObject();
-        for (String id : new String[]{"minecraft", "neoforge", "carryeverything", "carryeverything_test", "carryon", "ftbchunks", "ftbteams", "ftblibrary", "architectury"}) {
+        for (String id : new String[]{"minecraft", "neoforge", "carryeverything", "carryeverything_test", "carryon", "ftbchunks", "ftbteams", "ftblibrary", "architectury", "openpartiesandclaims"}) {
             ModList.get().getModContainerById(id).ifPresent(mod -> mods.addProperty(id, mod.getModInfo().getVersion().toString()));
         }
         result.add("mods", mods);

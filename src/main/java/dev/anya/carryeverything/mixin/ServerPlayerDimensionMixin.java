@@ -7,11 +7,19 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import net.minecraft.server.level.ServerLevel;
 @Mixin(ServerPlayer.class)
 public abstract class ServerPlayerDimensionMixin {
     @Inject(method="changeDimension",at=@At("HEAD"),cancellable=true)
     private void carryeverything$transaction(DimensionTransition transition,CallbackInfoReturnable<Entity> cir){
         Entity entity=(Entity)(Object)this;
-        if(CarryPortals.capture(entity,transition))cir.setReturnValue(entity);
+        if(dev.anya.carryeverything.house.HouseController.blockDimensionTravel(entity)||CarryPortals.capture(entity,transition))cir.setReturnValue(entity);
+    }
+    // This direct overload is also used outside changeDimension (pinned server packet-listener bytecode).
+    @Inject(method="teleportTo(Lnet/minecraft/server/level/ServerLevel;DDDFF)V",at=@At("HEAD"),cancellable=true)
+    private void carryeverything$houseDirectTravel(ServerLevel destination,double x,double y,double z,float yaw,float pitch,CallbackInfo ci){
+        ServerPlayer player=(ServerPlayer)(Object)this;
+        if(destination!=player.level()&&dev.anya.carryeverything.house.HouseController.blockDimensionTravel(player))ci.cancel();
     }
 }

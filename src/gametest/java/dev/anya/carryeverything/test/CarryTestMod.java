@@ -35,6 +35,7 @@ public final class CarryTestMod {
         modBus.addListener(CarryTestMod::compatibilityTests);
         if (Boolean.getBoolean("carryeverything.ci")) {
             NeoForge.EVENT_BUS.register(NetworkFixture.class);
+            NeoForge.EVENT_BUS.register(HouseNetworkFixture.class);
         }
     }
 

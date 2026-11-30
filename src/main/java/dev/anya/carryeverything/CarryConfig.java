@@ -6,7 +6,7 @@ import net.neoforged.neoforge.common.ModConfigSpec;
 /** Server-only policy, grouped to keep the settings readable. */
 public final class CarryConfig {
     public static final ModConfigSpec SPEC;
-    public static final ModConfigSpec.IntValue CAPACITY, DEPTH, MIN_PICKUP_TICKS, MAX_PICKUP_TICKS, MOB_INTERVAL, MOB_BUDGET, HOUSE_CAP;
+    public static final ModConfigSpec.IntValue CAPACITY, DEPTH, MIN_PICKUP_TICKS, MAX_PICKUP_TICKS, MOB_INTERVAL, MOB_BUDGET, HOUSE_CAP, HOUSE_AXIS, HOUSE_PICKUP_TICKS, HOUSE_PREVIEW_TICKS;
     public static final ModConfigSpec.BooleanValue SHOULDERS, MODDED_ENTITIES, BLOCKS, MODDED_BLOCKS, MOBS, HOUSES;
     public static final ModConfigSpec.DoubleValue MAX_WIDTH, MAX_HEIGHT, POP_VOLUME, TOUGH_HARDNESS;
     public static final ModConfigSpec.ConfigValue<List<? extends String>> ENTITY_ALLOW, ENTITY_DENY, BLOCK_ALLOW, BLOCK_DENY, CLAIM_MODS;
@@ -39,7 +39,10 @@ public final class CarryConfig {
         MOB_BUDGET = b.defineInRange("maximumNewSeatsPerScan", 2, 1, 16);
         b.pop().push("housePrototype");
         HOUSES = b.comment("Experimental. Enable only in a disposable evaluation world after reviewing documented limits.").define("enabled", false);
-        HOUSE_CAP = b.comment("Small initial cap, raised only after measured collision and recovery tests.").defineInRange("maximumBlocks", 64, 1, 4096);
+        HOUSE_CAP = b.comment("Bounded first prototype: at most 64 blocks. A chunk-scale cap is future work, pending profiling.").defineInRange("maximumBlocks", 64, 1, 64);
+        HOUSE_AXIS = b.comment("Maximum width, height or depth of the connected candidate; movement is translation only.").defineInRange("maximumAxis", 8, 1, 16);
+        HOUSE_PICKUP_TICKS = b.comment("Maximum summed normal mining work for one confirmed candidate.").defineInRange("maximumPickupTicks", 12000, 20, 72000);
+        HOUSE_PREVIEW_TICKS = b.defineInRange("previewLifetimeTicks", 600, 20, 12000);
         b.pop();
         SPEC = b.build();
     }

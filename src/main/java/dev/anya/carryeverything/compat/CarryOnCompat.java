@@ -3,6 +3,9 @@ package dev.anya.carryeverything.compat;
 import com.mojang.logging.LogUtils;
 import dev.anya.carryeverything.CarryInteractions;
 import dev.anya.carryeverything.block.BlockCarryService;
+import dev.anya.carryeverything.block.AssemblyCustodyService;
+import dev.anya.carryeverything.house.HouseBodyEntity;
+import dev.anya.carryeverything.house.HouseController;
 import dev.anya.carryeverything.carry.CarryManager;
 import dev.anya.carryeverything.carry.CarrySeatEntity;
 import java.lang.reflect.Field;
@@ -123,9 +126,10 @@ public final class CarryOnCompat {
         CarryManager manager = CarryManager.get(level.getServer());
         Entity current = entity;
         for (int depth = 0; current != null && depth <= 101; depth++, current = current.getVehicle()) {
-            if (current instanceof CarrySeatEntity || current.getTags().contains("carryeverything_ephemeral_display")
+            if (current instanceof CarrySeatEntity || current instanceof HouseBodyEntity || current.getTags().contains("carryeverything_ephemeral_display")
                     || manager.isCarried(current) || manager.hasChildren(current)
-                    || current instanceof ServerPlayer player && BlockCarryService.hasBlock(player)) return true;
+                    || current instanceof ServerPlayer player && (BlockCarryService.hasBlock(player)
+                    || AssemblyCustodyService.hasCustody(player)||HouseController.isInsideHouse(player))) return true;
         }
         return false;
     }

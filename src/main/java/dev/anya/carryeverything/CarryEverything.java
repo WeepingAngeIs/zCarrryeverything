@@ -16,6 +16,9 @@ public final class CarryEverything {
     public CarryEverything(IEventBus bus, ModContainer container) {
         CarryItems.register(bus);
         CarryEntities.register(bus);
+        dev.anya.carryeverything.block.CustodyReservations.register(bus);
+        dev.anya.carryeverything.house.HouseEntities.register(bus);
+        dev.anya.carryeverything.house.network.HouseNetwork.register(bus);
         bus.addListener((net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent event) ->
                 event.enqueueWork(() -> {
                     dev.anya.carryeverything.block.FtbChunksAdapter.tryRegister();
