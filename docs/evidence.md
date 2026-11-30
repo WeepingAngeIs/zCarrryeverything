@@ -38,10 +38,66 @@ seated inventory, and the scene after self-dismount:
 This is two-player visual evidence; it does not show 100 entities. Other jobs in
 that run had independent failures, retained in their reports.
 
+### Completed 100-entity branching capture
+
+[Run 46520685887](https://github.com/WeepingAngeIs/zCarrryeverything/actions/runs/46520685887),
+commit `c198105585733f0efb25409ff2a177a769e146c8`, passed fourteen native-client
+checks and saved the original wide and close 100-pig captures in
+[carryeverything-visual-evidence-46520685887](https://github.com/WeepingAngeIs/zCarrryeverything/actions/runs/46520685887/artifacts/15428041318).
+The exact alpha.1 production JAR SHA-256 is
+`76c76bf74c3f3f8358d141965b309354f11e39588cbbc9c0547e4fe2febb5dc0`.
+
+This is a **branching scene**, with four outward arms, 100 carried vanilla pigs
+and one Survival player root. Two actual clients were connected. Independent
+counts cover unique live riders, unique seats, native mounted passengers,
+logical edges and the observer's renderer submissions. It has 49 head seats,
+49 hand seats, one left and one right shoulder seat, and depth 13. The scene was
+built through 96 production seating commands and four ordinary glove
+interactions, without injecting a graph.
+
+- `CarryB-100-entities-not-100-players-wide-branches.png`:
+  `dc155a66f9d30b0a17fd153f2504d16d75c0792a03736d74b46f12bbab207ac1`.
+- `CarryB-100-entities-not-100-players-close-seats.png`:
+  `84f780a4727196b9c33d5c8463e048191aa2e26d257d5d1d3062ff633a5887b9`.
+
+Those completed captures are reused unchanged in subsequent evidence batches.
+They identify the alpha.1 build they actually show; they are not relabelled as
+screenshots of later alpha.2 house work. A longer native idle observation in
+run 46529701528 subsequently exposed internal rider/carrier pushing after
+walking stopped. The next source revision adds a narrow same-tree push guard
+and an explicit native idle regression. The original capture remains evidence
+of its recorded scenario, not proof that every later-discovered issue was absent.
+
+### First rendered house checkpoint
+
+[Run 46529701528](https://github.com/WeepingAngeIs/zCarrryeverything/actions/runs/46529701528),
+commit `b484038ee1ee1a04de06809afdfde6c28802b21e`, built alpha.2 with SHA-256
+`079ace37879885f42ccfb6dd9a04777b2df099b74d317f0ade2efb53507a9860`.
+Its main gate passed 25 network scenarios, nine server GameTests and normal
+single-block custody restart recovery. Carry On and OPAC compatibility passed;
+the separate FTB and rendered core jobs had retained failures.
+
+The house job passed nineteen native-client checks before its sideways interior
+walk stopped against the fixture's adjacent spawner. The real moving floor kept
+the occupant supported with full health. The original assertions are retained;
+the next fixture moves the occupant into a verified clear lane with ordinary
+walking input before testing lateral movement.
+
+Four original PNGs in
+[carryeverything-house-visual-evidence-46529701528](https://github.com/WeepingAngeIs/zCarrryeverything/actions/runs/46529701528/artifacts/15431018672)
+show a positive three-cell automatic scan, the reviewed 55-cell house, that
+house above a walking Survival carrier, and its authorized real-block placement.
+Its chest payload was verified exactly. The later 56-cell Creative spawner
+house lift was reached, but the interior movement assertion, interior screenshot,
+profiling and house restart/partial-placement checks had not yet passed in this
+run. Consult later reports for those outcomes.
+
 ## Current batch format
 
-Each new visual job puts all its original PNGs and adjacent `.metadata.json`
-files into one `carryeverything-visual-evidence-<run>` artifact. The metadata records:
+Each new core visual job puts all its original PNGs and adjacent `.metadata.json`
+files into `carryeverything-visual-evidence-<run>`; the house job uses
+`carryeverything-house-visual-evidence-<run>`. Both are collected in the single
+named batch artifact below. The metadata records:
 
 - The scenario, topology, commit and Actions run.
 - Exact PNG SHA-256 and byte length; images are not cropped, illustrated or annotated.

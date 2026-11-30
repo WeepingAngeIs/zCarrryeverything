@@ -225,6 +225,7 @@ class Actor {
     this.stateId = 0
     this.mountPackets = []
     this.actionBars = []
+    this.ftbInvitations = []
     this.respawns = 0
     this.expectedEnd = false
     this.disconnected = false
@@ -291,6 +292,15 @@ class Actor {
     this.client.on('set_passengers', data => this.mountPackets.push(data))
     this.client.on('system_chat', data => {
       if (data.isActionBar && data.content?.type === 'string') this.actionBars.push(data.content.value)
+      if (ftbMode) {
+        // Retain the actual server-generated join command from its invitation.
+        // FTB TeamArgument identifies parties by name#short-UUID, not name alone.
+        const collect = node => {
+          if (typeof node === 'string' && /^\/ftbteams party join CarryTest#[0-9a-f]{8}$/i.test(node)) this.ftbInvitations.push(node.slice(1))
+          else if (node && typeof node === 'object') Object.values(node).forEach(collect)
+        }
+        collect(data.content)
+      }
     })
     this.client.on('window_items', data => {
       if (data.windowId === 0) { this.slots = data.items; this.stateId = data.stateId }
@@ -531,7 +541,11 @@ async function actualFtbClaims () {
     check('unallied player can edit unclaimed land before claim', s.ftb.players.CarryB.source.blockEditAllowed && s.ftb.players.CarryB.source.blockInteractAllowed)
     s = await ensureOwnerClaim()
     const owner = s.ftb.players.CarryA.source, stranger = s.ftb.players.CarryB.source
-    await until(() => A.client.ftbState.claims['minecraft:overworld/0/0']?.claimed && A.client.ftbState.general.claimed >= 1, 'owner receives decoded real claim packets')
+    // The claim command broadcasts SendChunkPacket. GeneralData is an
+    // independent aggregate snapshot and is not refreshed by this command.
+    await until(() => A.client.ftbState.claims['minecraft:overworld/0/0']?.claimed
+      && A.client.ftbState.claims['minecraft:overworld/0/0'].teamId === owner.teamId,
+    'owner receives decoded real claim packet for the observed team')
     check('client claim packet agrees with actual server owner team', A.client.ftbState.claims['minecraft:overworld/0/0'].teamId === owner.teamId)
     check('owner permission is positive without admin bypass', owner.actorMember && owner.blockEditAllowed && owner.blockInteractAllowed && !owner.bypassProtection, { owner })
     check('unallied player is denied by the real claim', !stranger.actorMember && !stranger.actorAlly && !stranger.blockEditAllowed && !stranger.bypassProtection, { stranger })
@@ -573,9 +587,12 @@ async function actualFtbClaims () {
     s = await state()
     check('actual destination claim denies placement without losing cargo', s.claimedDestination.block === 'minecraft:air' && s.actors.CarryB.heldBlock && s.outsideSource.block === 'minecraft:air')
     check('destination denial uses no synthetic fixture', Object.values(s.denials).every(count => count === 0))
+    const invitationStart = B.ftbInvitations.length
+    const expectedJoin = 'ftbteams party join CarryTest#' + s.ftb.players.CarryA.source.teamId.slice(0, 8)
     A.command('ftbteams party invite CarryB')
-    await ticks(10)
-    B.command('ftbteams party join CarryTest')
+    await until(() => B.ftbInvitations.slice(invitationStart).includes(expectedJoin),
+      'B receives the actual invitation command for A\'s observed party')
+    B.command(expectedJoin)
     s = await until(v => v.ftb.players.CarryB.claimedDestination.actorMember && v.ftb.players.CarryB.claimedDestination.blockEditAllowed, 'real invite and party join changes member rights', 12000)
     check('member positive control retains normal protection settings', !s.ftb.players.CarryB.claimedDestination.bypassProtection)
     check('normal party membership authorizes the claim predicate', s.ftb.players.CarryB.destinationHasAuthorizedClaim)

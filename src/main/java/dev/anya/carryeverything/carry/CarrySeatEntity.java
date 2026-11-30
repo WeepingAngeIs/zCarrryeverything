@@ -38,6 +38,35 @@ public final class CarrySeatEntity extends Entity {
     public SeatSlot getSlot() { return SeatSlot.fromOrdinal(entityData.get(SLOT)); }
     public void beginRecovery() { loadedFromDisk = true; }
 
+    /**
+     * A seated body's normal collision box can overlap its carrier. Vanilla's
+     * push exemption only understands vanilla vehicle roots, whereas each edge
+     * here has its own anchor. Resolve the synchronized logical parents on both
+     * sides so interpolation cannot make riders propel their own carry tree.
+     * This is used only for entity-to-entity pushing, never block collision.
+     */
+    public static boolean sharesCarryTree(Entity first, Entity second) {
+        if (first == second || first.level() != second.level()) return false;
+        if (!(first.getVehicle() instanceof CarrySeatEntity)
+                && !(second.getVehicle() instanceof CarrySeatEntity)) return false;
+        Entity root = carryRoot(first);
+        return root != null && root == carryRoot(second);
+    }
+
+    private static Entity carryRoot(Entity member) {
+        Entity current = member;
+        for (int depth = 0; depth <= 100; depth++) {
+            if (!(current.getVehicle() instanceof CarrySeatEntity seat)) return current;
+            if (seat.isRemoved() || !seat.hasPassenger(current)) return null;
+            Entity parent = current.level().getEntity(seat.getCarrierEntityId());
+            if (parent == null || parent.isRemoved() || parent == current) return null;
+            if (!current.level().isClientSide
+                    && (seat.carrierUuid == null || !seat.carrierUuid.equals(parent.getUUID()))) return null;
+            current = parent;
+        }
+        return null; // Invalid or stale cycle: never suppress unrelated physics.
+    }
+
     @Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
         builder.define(CARRIER_ID, -1);
         builder.define(SLOT, SeatSlot.HEAD.ordinal());

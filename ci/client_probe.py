@@ -400,6 +400,22 @@ def run_suite(rcon: Rcon, a: Client, b: Client, report: dict) -> None:
     followed = eventually(client_follows, "The actual rider client did not converge to its tracked carrier")
     check(report, "carrying-client-walks-with-seated-player", server=travelling, client=followed)
 
+    # Let ordinary ground friction finish, then observe without sending movement.
+    # The overlapping seated body must not continuously push its own carrier as
+    # separate vanilla vehicle anchors interpolate on the rendering client.
+    a.command("wait", ticks=15)
+    idle_before = rcon.fixture()["actors"]["CarryA"]
+    idle_client = a.command("wait", ticks=40)["state"]
+    idle_after = rcon.fixture()
+    stopped = idle_after["actors"]["CarryA"]
+    require(not any(idle_client["movementKeys"].values()), "Native movement keys remained pressed after the walk")
+    require(idle_after["edgeCount"] == 1 and idle_after["actors"]["CarryB"]["carried"],
+            "The idle carry regression lost its attached rider")
+    require(all(abs(stopped[axis] - idle_before[axis]) < 0.08 for axis in ("x", "y", "z"))
+            and stopped["safeGround"] and stopped["health"] == 20,
+            "An idle seated rider kept propelling its carrier after normal movement ended")
+    check(report, "carry-stops-after-native-key-release", before=idle_before, after=stopped, client=idle_client)
+
     trace("stage", name="seated-ordinary-actions")
     rcon.fixture("setup mining")
     mine = rcon.fixture()["minePosition"]

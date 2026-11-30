@@ -249,6 +249,7 @@ def build_house(fixture: HouseFixture, a: native.Client, b: native.Client, repor
     teleport(fixture, b, 18.5, 65, 0.5)
     fixture.fixture("kit tools")
     for client in (a, b):
+        client.command("select", slot=0)
         client.command("command", text="carry allow on")
     state = fixture.fixture()
     native.require(len(selected_cells(state["sourceHouse"])) == 55, "The source is not the intended55-cell house")
@@ -339,6 +340,7 @@ def source_claim_controls(fixture: HouseFixture, a: native.Client, b: native.Cli
     a.command("use_block", x=5, y=67, z=5, face="UP", ticks=4)
     wait_state(fixture, lambda s: s["otherPlacerCell"].get("owner") == s["actors"]["CarryA"]["uuid"], "Replacement provenance comes from actual A placement")
     fixture.fixture("kit glove")
+    a.command("select", slot=0)
     look_at_source(fixture, a, SOURCE)
     bounds(fixture, a, SOURCE)
     state = wait_state(fixture, lambda s: s["houses"]["CarryA"].get("candidate", {}).get("blockCount") == 55, "Manual boundary checks all55 cells")
@@ -427,6 +429,7 @@ def spawner_controls(fixture: HouseFixture, a: native.Client, b: native.Client, 
     place_block(fixture, a, (18, 66, 4), (18, 65, 4), "UP", 4, "minecraft:spawner", (18.5, 66, 3.5))
     fixture.fixture("seed-spawner")
     fixture.fixture("kit glove")
+    a.command("select", slot=0)
     look_at_source(fixture, a, DESTINATION)
     original = canonical_region(fixture.fixture()["firstHouseDestination"])
     # Verified against OPAC's official LeavePartyCommand: an ordinary member
@@ -496,6 +499,15 @@ def spawner_controls(fixture: HouseFixture, a: native.Client, b: native.Client, 
                        "B walks and jumps through the ordinary house doorway")
     native.require(state["actors"]["CarryB"]["health"] >= 20 and not state["houses"]["CarryB"]["flying"], "Door entry needed flight or caused damage")
     native.check(report, "house-second-native-player-enters-world-doorway", server=state)
+    # The chest is inset by1/16, while the adjacent spawner occupies its full
+    # block. Door entry stops against the chest at local z1.7625, which leaves
+    # the player's box overlapping the spawner's z2 plane for a sideways step.
+    # Walk back into the real clear front-row lane before testing lateral room.
+    b.command("walk", forward=True, yaw=180, pitch=0, ticks=2)
+    b.command("wait", ticks=8)
+    state = wait_state(fixture, lambda s: 3.31 < s["actors"]["CarryB"]["z"] < 3.65
+                       and abs(s["actors"]["CarryB"]["y"] - 66) < 0.12,
+                       "Native occupant stands clear of both back-row inventory blocks before lift")
     look_at_source(fixture, a, DESTINATION)
     bounds(fixture, a, DESTINATION)
     state, token = confirm_house(fixture, a, 56, "firstHouseDestination")
@@ -571,6 +583,20 @@ def frozen_spawner_controls(fixture: HouseFixture, a: native.Client, b: native.C
                    "Survival moved, placed or discarded spawner house custody")
     native.check(report, "house-survival-spawner-movement-placement-recovery-denied", server=state,
                  placementResponse=response_place, recoveryResponse=response_recover)
+    guarded = fixture.fixture("travel-guard")
+    travel = guarded["travelGuard"]
+    native.require(travel["sameDimensionReturned"] and travel["sameDimensionStayed"]
+                   and not travel["crossDimensionReturned"]
+                   and travel["finalDimension"] == travel["sourceDimension"]
+                   and travel["afterPosition"] == travel["beforePosition"],
+                   "Actual boolean teleport API bypassed house custody or suppressed a same-level correction")
+    native.require(guarded["houses"]["CarryA"]["custody"]["token"] == token
+                   and guarded["houses"]["CarryA"]["hasSpawner"]
+                   and guarded["houseBodyEntity"]["origin"] == origin
+                   and unchanged(guarded, "firstHouseDestination", canonical_region(state["firstHouseDestination"])),
+                   "Blocked direct travel changed the protected spawner house or its source witnesses")
+    native.check(report, "house-actual-boolean-dimension-api-denies-custody-and-allows-same-level-correction",
+                 server=guarded, entry="Test-only call of the real public API on the connected ServerPlayer; not a portal or native walking claim")
     a.command("command", text="gamemode creative")
     walk_to(fixture, a, 14.5, 3.5)
     house_command(a, "resume " + token)

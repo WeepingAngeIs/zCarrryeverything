@@ -3,7 +3,7 @@
   "minVersion": "0.8",
   "package": "dev.anya.carryeverything.mixin",
   "compatibilityLevel": "JAVA_21",
-  "mixins": ["EntityDimensionMixin", "ServerPlayerDimensionMixin", "LevelPlacementMixin", "HouseCollisionMixin", "HouseMovementMixin", "HouseFloatingMixin"],
+  "mixins": ["EntityDimensionMixin", "ServerPlayerDimensionMixin", "LevelPlacementMixin", "HouseCollisionMixin", "HouseMovementMixin", "HouseFloatingMixin", "CarryPushMixin"],
   "client": ["HouseClientMovementMixin"],
   "injectors": {"defaultRequire": 1}
 }

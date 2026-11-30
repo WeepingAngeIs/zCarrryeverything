@@ -37,6 +37,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
@@ -77,6 +78,7 @@ public final class HouseNetworkFixture {
                 .then(Commands.literal("seed-chest").executes(ctx -> execute(ctx.getSource(), "seed-chest")))
                 .then(Commands.literal("seed-spawner").executes(ctx -> execute(ctx.getSource(), "seed-spawner")))
                 .then(Commands.literal("remove-scaffold").executes(ctx -> execute(ctx.getSource(), "remove-scaffold")))
+                .then(Commands.literal("travel-guard").executes(ctx -> execute(ctx.getSource(), "travel-guard")))
                 .then(Commands.literal("deny-spawner").then(Commands.argument("enabled", BoolArgumentType.bool())
                         .executes(ctx -> { denySpawner = BoolArgumentType.getBool(ctx, "enabled"); return emit(ctx.getSource(), snapshot(ctx.getSource().getServer())); })))
                 .then(Commands.literal("late-place-veto").then(Commands.argument("enabled", BoolArgumentType.bool())
@@ -91,6 +93,7 @@ public final class HouseNetworkFixture {
             else if (operation.startsWith("kit:")) kit(server, operation.substring(4));
             else if (operation.equals("seed-chest")) seedChest(server);
             else if (operation.equals("seed-spawner")) seedSpawner(server);
+            else if (operation.equals("travel-guard")) return emit(source, travelGuard(server));
             else if (operation.equals("remove-scaffold")) {
                 // These supports are explicitly fixture preparation, never
                 // selected house cells and never recorded as player-owned.
@@ -114,6 +117,34 @@ public final class HouseNetworkFixture {
         ServerPlayer player = server.getPlayerList().getPlayerByName(name);
         if (player == null || player instanceof FakePlayer) throw new IllegalStateException("Real connected actor required: " + name);
         return player;
+    }
+
+    private static JsonObject travelGuard(MinecraftServer server) {
+        ServerPlayer player = actor(server, "CarryA");
+        if (!AssemblyCustodyService.hasCustody(player)) throw new IllegalStateException("Travel guard requires existing real house custody");
+        ServerLevel source = player.serverLevel(), destination = server.getLevel(Level.NETHER);
+        if (destination == null) throw new IllegalStateException("Actual Nether level is unavailable");
+        Vec3 before = player.position();
+        // Exercise the actual public boolean overload, including its mixin.
+        // Same-level correction is a paired control at the current position;
+        // no house movement, custody or claim method is called by this fixture.
+        boolean sameDimension = player.teleportTo(source, before.x, before.y, before.z,
+                java.util.Set.of(), player.getYRot(), player.getXRot());
+        boolean sameStayed = player.serverLevel() == source && player.position().distanceToSqr(before) < 1.0E-12;
+        boolean crossDimension = player.teleportTo(destination, before.x, before.y, before.z,
+                java.util.Set.of(), player.getYRot(), player.getXRot());
+        JsonObject observed = new JsonObject();
+        observed.addProperty("api", "ServerPlayer.teleportTo(ServerLevel,double,double,double,Set,float,float):boolean");
+        observed.addProperty("sameDimensionReturned", sameDimension);
+        observed.addProperty("sameDimensionStayed", sameStayed);
+        observed.addProperty("crossDimensionReturned", crossDimension);
+        observed.addProperty("sourceDimension", source.dimension().location().toString());
+        observed.addProperty("finalDimension", player.serverLevel().dimension().location().toString());
+        observed.add("beforePosition", vector(before));
+        observed.add("afterPosition", vector(player.position()));
+        JsonObject result = snapshot(server);
+        result.add("travelGuard", observed);
+        return result;
     }
 
     private static void setup(MinecraftServer server) {

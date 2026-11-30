@@ -55,6 +55,57 @@ public final class CarryEntryGameTests {
     }
 
     @GameTest(template = "empty", timeoutTicks = 80)
+    public static void own_tree_push_is_suppressed_without_suppressing_other_impulses(GameTestHelper helper) {
+        ServerPlayer actor = actor(helper);
+        CarryManager manager = CarryManager.get(helper.getLevel().getServer());
+        CarryManager.Rules previous = manager.rules();
+        Pig carrier = helper.spawn(EntityType.PIG, new BlockPos(3, 1, 2));
+        Pig rider = helper.spawn(EntityType.PIG, new BlockPos(3, 1, 3));
+        Pig outsider = helper.spawn(EntityType.PIG, new BlockPos(4, 1, 2));
+        carrier.setNoAi(true); rider.setNoAi(true); outsider.setNoAi(true);
+        try {
+            manager.configure(new CarryManager.Rules(16, 16, true, true, true, 4, 8,
+                    List.of(), List.of("minecraft:ender_dragon", "minecraft:wither"), 0.08F));
+            // The production admin entry creates the real seat and passenger
+            // relationships. A mock actor is only the command source.
+            helper.getLevel().getServer().getCommands().performPrefixedCommand(
+                    actor.createCommandSourceStack().withPermission(4),
+                    "carry seatmob " + carrier.getStringUUID() + " " + rider.getStringUUID() + " head");
+            helper.assertTrue(manager.isCarried(rider) && carrier.getUUID().equals(manager.carrierOf(rider))
+                    && rider.isPassenger(), "Production seatmob did not establish the physics fixture: " + feedback(actor));
+            // Interpolation can offset an overlapping body without changing its
+            // logical seat parent. A nonzero offset makes vanilla pair pushing
+            // produce an impulse unless the narrow same-tree exemption applies.
+            rider.setPos(carrier.getX() + 0.125, rider.getY(), carrier.getZ());
+            carrier.setDeltaMovement(Vec3.ZERO); rider.setDeltaMovement(Vec3.ZERO);
+            carrier.push(rider);
+            rider.push(carrier);
+            helper.assertTrue(carrier.getDeltaMovement().lengthSqr() == 0
+                    && rider.getDeltaMovement().lengthSqr() == 0,
+                    "Native entity-to-entity pushing propelled members of their own carry tree");
+
+            outsider.setPos(carrier.getX() + 0.25, carrier.getY(), carrier.getZ());
+            outsider.setDeltaMovement(Vec3.ZERO);
+            carrier.push(outsider);
+            helper.assertTrue(carrier.getDeltaMovement().horizontalDistanceSqr() > 0
+                    && outsider.getDeltaMovement().horizontalDistanceSqr() > 0,
+                    "The same-tree exemption suppressed a real outsider collision impulse");
+
+            carrier.setDeltaMovement(Vec3.ZERO); rider.setDeltaMovement(Vec3.ZERO);
+            Vec3 impulse = new Vec3(0.25, 0.1, -0.15);
+            carrier.push(impulse.x, impulse.y, impulse.z);
+            rider.push(impulse.x, impulse.y, impulse.z);
+            helper.assertTrue(carrier.getDeltaMovement().distanceToSqr(impulse) < 1.0E-12
+                    && rider.getDeltaMovement().distanceToSqr(impulse) < 1.0E-12,
+                    "Ordinary explicit knockback was suppressed for a carry-tree member");
+            helper.succeed();
+        } finally {
+            manager.detachAffected(carrier, false);
+            manager.configure(previous);
+        }
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 80)
     public static void registered_modded_fixture_uses_same_interaction(GameTestHelper helper) {
         ServerPlayer player = actor(helper);
         CarryTestMod.FixturePig pig = helper.spawn(CarryTestMod.FIXTURE_PIG.get(), new BlockPos(3, 1, 2));
