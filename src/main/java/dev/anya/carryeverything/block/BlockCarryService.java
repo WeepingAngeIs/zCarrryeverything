@@ -57,9 +57,9 @@ public final class BlockCarryService {
                         int minimumPickupTicks, int maximumPickupTicks, List<String> allowedBlocks,
                         List<String> deniedBlocks, List<String> claimModIds) {
         public Rules {
-            minimumPickupTicks = Math.max(1, Math.min(200, minimumPickupTicks));
+            minimumPickupTicks = Math.max(1, Math.min(1200, minimumPickupTicks));
             maximumPickupTicks = Math.max(minimumPickupTicks, Math.min(72000, maximumPickupTicks));
-            toughHardness = Math.max(0, toughHardness);
+            toughHardness = Double.isFinite(toughHardness) ? Math.max(0, toughHardness) : 3.0;
             allowedBlocks = List.copyOf(allowedBlocks); deniedBlocks = List.copyOf(deniedBlocks); claimModIds = List.copyOf(claimModIds);
         }
         public static Rules defaults() {
@@ -88,6 +88,7 @@ public final class BlockCarryService {
             "net.minecraft.world.level.block.GlassBlock", "net.minecraft.world.level.block.StainedGlassBlock",
             "net.minecraft.world.level.block.HalfTransparentBlock");
     private static final String RECEIPT_KEY = "carryeverything:placement_receipt";
+    private static final String PLACEMENT_STAMP_KEY = "carryeverything.placement_stamp";
 
     private static final class Pickup {
         final ResourceKey<Level> dimension;
@@ -109,6 +110,8 @@ public final class BlockCarryService {
     public static Rules rules() { return rules; }
 
     public static Result beginPickup(ServerPlayer player, BlockPos pos, Direction face) {
+        String coexistence=dev.anya.carryeverything.compat.CarryOnCompat.denial(player,player);
+        if(coexistence!=null)return Result.no(coexistence);
         if (!rules.enabled()) return Result.no("Block carrying is disabled by the server.");
         if (!hasFreeOffhand(player)) return Result.no("Keep your offhand empty or hold the carry glove there.");
         if (!isAimedAt(player, pos)) return Result.no("Look at a block within your normal reach.");
@@ -123,7 +126,7 @@ public final class BlockCarryService {
         if (denied != null) return Result.no(denied);
         try {
             BlockCustodyJournal ledger = BlockCustodyJournal.get(player.getServer());
-            if (ledger.get(player.getUUID()) != null) return Result.no("You already have a block in custody. Place it or use /carry block recover.");
+            if (ledger.get(player.getUUID()) != null) return Result.no("You already have a block in custody. Place it or use /carry recover.");
             CompoundTag data = snapshotData(level, pos);
             if (serializedSize(data) > 262144) return Result.no("That block's stored data is too large for safe carrying.");
             pending(player.getServer()).put(player.getUUID(), new Pickup(player, pos, face, state, data));
@@ -194,6 +197,7 @@ public final class BlockCarryService {
                     task.pos, NbtUtils.writeBlockState(task.state), capturedData, BlockCustodyJournal.Phase.PREPARED, true);
             ledger.put(entry);
             ledger.checkpoint(); // MUST succeed before removing the source.
+            UUID previousPlacementOwner = dev.anya.carryeverything.house.PlacementLedger.owner(level, task.pos);
             BlockEntity original = level.getBlockEntity(task.pos);
             if (original != null) level.removeBlockEntity(task.pos); // Avoid vanilla inventory drops from onRemove.
             boolean accepted = task.state.onDestroyedByPlayer(level, task.pos, player, true, level.getFluidState(task.pos));
@@ -201,6 +205,12 @@ public final class BlockCarryService {
             if (!accepted || !removed) {
                 if (level.getBlockState(task.pos) == task.state) restoreData(level, task.pos, capturedData);
                 if (level.getBlockState(task.pos) == task.state && snapshotData(level, task.pos).equals(capturedData)) {
+                    // A vetoing removal hook may have briefly replaced the block, causing
+                    // the world-mutation provenance guard to invalidate its old entry.
+                    // Restore only an owner that was actually verified before this attempt.
+                    if (previousPlacementOwner != null
+                            && !previousPlacementOwner.equals(dev.anya.carryeverything.house.PlacementLedger.owner(level, task.pos)))
+                        dev.anya.carryeverything.house.PlacementLedger.record(level, task.pos, previousPlacementOwner);
                     ledger.remove(player.getUUID()); ledger.checkpoint();
                     return Result.no("The block's own removal rule refused pickup; it stayed in place.");
                 }
@@ -223,7 +233,7 @@ public final class BlockCarryService {
                 entry.note = "Pickup interrupted: " + ex.getClass().getSimpleName();
                 try { ledger.checkpoint(); } catch (IOException retry) { LOGGER.error("Unable to persist recovery marker", retry); }
             }
-            return Result.no(removed ? "Pickup paused in custody. Use /carry block recover; do not repeat pickup."
+            return Result.no(removed ? "Pickup paused in custody. Use /carry recover; do not repeat pickup."
                     : "Pickup failed safely. The source or its recovery snapshot remains protected.");
         }
     }
@@ -239,7 +249,7 @@ public final class BlockCarryService {
             entry = ledger.get(player.getUUID());
             if (entry == null) return Result.no("You are not carrying a block.");
             if (!entry.liveSession || entry.phase != BlockCustodyJournal.Phase.HELD)
-                return Result.no("This block needs reconciliation first. Use /carry block recover.");
+                return Result.no("This block needs reconciliation first. Use /carry recover.");
             BlockState state = decodeState(level, entry.state);
             if (state.is(Blocks.SPAWNER) && !player.isCreative())
                 return Result.no("Spawner custody is locked until you are in Creative. Survival cannot place or move it.");
@@ -280,20 +290,22 @@ public final class BlockCarryService {
             level.sendBlockUpdated(pos, Blocks.AIR.defaultBlockState(), state, Block.UPDATE_ALL);
             level.updateNeighborsAt(pos, state.getBlock());
             if (level.getBlockState(pos) != state) throw new IllegalStateException("Placement was invalidated by neighbor updates");
-            dev.anya.carryeverything.house.PlacementLedger.record(level, pos, player.getUUID());
             level.getChunkSource().save(true);
             ledger.remove(player.getUUID());
             try { ledger.checkpoint(); } catch (IOException ex) { ledger.put(entry); throw ex; }
+            dev.anya.carryeverything.house.PlacementLedger.record(level, pos, player.getUUID());
             // Keep the receipt on supported block entities: it is a harmless durable ownership witness after a crash.
             return Result.ok("Block placed with its saved state and inventory.");
         } catch (IOException | RuntimeException ex) {
             LOGGER.error("Block placement interrupted; journal retained for reconciliation", ex);
-            return Result.no("Placement needs recovery. Do not retry elsewhere; use /carry block recover.");
+            return Result.no("Placement needs recovery. Do not retry elsewhere; use /carry recover.");
         }
     }
 
     private static String placementDenial(ServerPlayer player, ServerLevel level, BlockPos pos, Direction face, BlockState state) {
         if (!player.canInteractWithBlock(pos, 0.0)) return "The placement is outside your normal reach.";
+        String reserved = reservationDenial(level, pos);
+        if (reserved != null) return reserved;
         if (!level.hasChunkAt(pos) || !level.getBlockState(pos).isAir()) return "Choose an empty, loaded space.";
         String prohibited = immutableDenial(level, pos, state);
         if (prohibited != null) return prohibited;
@@ -323,8 +335,9 @@ public final class BlockCarryService {
                     try { ledger.checkpoint(); } catch (IOException ex) { ledger.put(entry); throw ex; }
                     return Result.ok("The saved placement receipt confirms your block is already at " + entry.destination.toShortString() + ".");
                 }
-                if (!destination.getBlockState(entry.destination).isAir())
-                    return Result.no("Destination is occupied without a matching receipt. Recovery is locked; ask an administrator to inspect token " + entry.token + ".");
+                // Air is not proof that placement never happened: somebody may have mined
+                // the block or extracted its contents after an interrupted commit.
+                return Result.no("No conclusive placement receipt exists. Recovery is locked; ask an administrator to inspect token " + entry.token + ".");
             }
             if (source == null || !source.hasChunkAt(entry.source)) return Result.no("Load the original source chunk before recovery.");
             if (!source.getBlockState(entry.source).isAir())
@@ -377,6 +390,8 @@ public final class BlockCarryService {
     }
 
     public static String blockDenial(ServerPlayer player, ServerLevel level, BlockPos pos, BlockState state) {
+        String reservation = reservationDenial(level, pos);
+        if (reservation != null) return reservation;
         String immutable = immutableDenial(level, pos, state);
         if (immutable != null) return immutable;
         String spawner = spawnerDenial(player, level, pos, state);
@@ -403,7 +418,12 @@ public final class BlockCarryService {
             CompoundTag data = snapshotData(level, pos);
             if (data.contains("LootTable") || !data.getString("Lock").isEmpty()) return "Unopened loot and locked containers cannot be carried.";
             if (data.contains("neoforge:attachments")) return "This container has additional mod attachments that need a safe-move adapter.";
-            CompoundTag persistent = data.getCompound("NeoForgeData").copy(); persistent.remove(RECEIPT_KEY);
+            CompoundTag persistent = data.getCompound("NeoForgeData").copy();
+            for (String ownKey : List.of(RECEIPT_KEY, PLACEMENT_STAMP_KEY)) {
+                if (persistent.contains(ownKey) && !persistent.hasUUID(ownKey))
+                    return "This container has invalid Carry Everything provenance data.";
+                persistent.remove(ownKey);
+            }
             if (!persistent.isEmpty()) return "This container has unverified persistent mod data.";
             for (ServerPlayer viewer : level.getServer().getPlayerList().getPlayers()) {
                 if (viewer.containerMenu == viewer.inventoryMenu) continue;
@@ -419,12 +439,31 @@ public final class BlockCarryService {
     public static String spawnerDenial(ServerPlayer actor, ServerLevel level, BlockPos pos, BlockState state) {
         if (!state.is(Blocks.SPAWNER)) return null;
         if (!actor.isCreative()) return "Only Creative players may pick up ordinary spawners.";
+        String chain=dev.anya.carryeverything.CarryPolicies.spawnerTransportDenial(actor);
+        if(chain!=null)return chain;
         if (level.getBlockEntity(pos) == null
                 || level.getBlockEntity(pos).getClass() != net.minecraft.world.level.block.entity.SpawnerBlockEntity.class)
             return "This spawner implementation is unsupported.";
         if (!dev.anya.carryeverything.house.PlacementLedger.wasPlayerPlaced(level, pos))
             return "Only verified player-placed ordinary spawners are eligible; generated or unknown spawners stay protected.";
         return null;
+    }
+
+    /** Pending/ambiguous world locations cannot be recaptured into a second custody token. */
+    public static String reservationDenial(ServerLevel level, BlockPos pos) {
+        try {
+            String dimension = level.dimension().location().toString();
+            for (var entry : BlockCustodyJournal.get(level.getServer()).entries()) {
+                if (entry.phase == BlockCustodyJournal.Phase.HELD) continue;
+                if (entry.sourceDimension.equals(dimension) && entry.source.equals(pos))
+                    return "This source is reserved by an unresolved block-custody transaction.";
+                if (entry.destinationDimension.equals(dimension) && entry.destination.equals(pos))
+                    return "This destination is reserved by an unresolved block-custody transaction.";
+            }
+            return null;
+        } catch (IOException ex) {
+            return "The custody journal could not be verified; no additional block move is safe.";
+        }
     }
 
     /** Non-overridable safety floor: allow tags cannot make protected/immune mechanics movable. */

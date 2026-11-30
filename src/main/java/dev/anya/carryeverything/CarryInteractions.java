@@ -24,6 +24,7 @@ import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 public final class CarryInteractions {
     public static final String SLOT_KEY = "carryeverything.selected_slot";
     private static final Map<UUID, Long> LAST_ACTION = new HashMap<>();
+    private static final ThreadLocal<Boolean> ENTITY_PROBE=ThreadLocal.withInitial(()->false);
     private CarryInteractions() {}
     public static boolean glove(Player player) {
         return player.getMainHandItem().is(CarryItems.GLOVE.get()) || player.getOffhandItem().is(CarryItems.GLOVE.get());
@@ -35,16 +36,30 @@ public final class CarryInteractions {
         return last == null || time - last >= 3;
     }
     public static void forget(ServerPlayer player) { LAST_ACTION.remove(player.getUUID()); }
-    public static void message(ServerPlayer player, String text) { player.displayClientMessage(Component.literal(text), true); }
+    public static void message(ServerPlayer player, String text) {
+        if(Boolean.getBoolean("carryeverything.ci"))CarryEverything.LOGGER.info("CARRY_RESPONSE {}: {}",player.getScoreboardName(),text);
+        player.displayClientMessage(Component.literal(text), true);
+    }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void handleEntityInteraction(PlayerInteractEvent.EntityInteract event) {
+        if(ENTITY_PROBE.get())return;
         if (!glove(event.getEntity()) || event.getHand() != InteractionHand.MAIN_HAND) return;
         if (!(event.getTarget() instanceof LivingEntity target)) return;
         if (event.getEntity() instanceof ServerPlayer player) {
             if (ready(player)) {
                 String denied = ClaimProtection.entityDenial(player, target, CarryConfig.strings(CarryConfig.CLAIM_MODS));
                 if (denied == null && !player.hasLineOfSight(target)) denied = "That entity is not in view.";
+                if(denied==null) {
+                    // Finish the entire protection event, including listeners registered later at LOWEST,
+                    // before changing any seat. This probe never invokes vanilla's entity interaction.
+                    ENTITY_PROBE.set(true);
+                    try {
+                        var probe=new PlayerInteractEvent.EntityInteract(player,event.getHand(),target);
+                        if(net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(probe).isCanceled())denied="Entity interaction protection denied the pickup.";
+                    } catch(RuntimeException ex){denied="The interaction protection could not be verified.";}
+                    finally{ENTITY_PROBE.set(false);}
+                }
                 if (denied != null) message(player, denied);
                 else {
                     CarryResult result = CarryManager.get(player.server).tryAttach(player, player, target, selected(player));

@@ -393,6 +393,7 @@ public final class NetworkFixture {
         if (tag.contains("NeoForgeData", 10)) {
             CompoundTag persistent = tag.getCompound("NeoForgeData");
             persistent.remove("carryeverything:placement_receipt");
+            persistent.remove("carryeverything.placement_stamp");
             if (persistent.isEmpty()) tag.remove("NeoForgeData");
         }
         return tag.toString();

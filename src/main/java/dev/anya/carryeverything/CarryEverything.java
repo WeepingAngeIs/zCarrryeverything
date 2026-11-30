@@ -21,5 +21,6 @@ public final class CarryEverything {
         NeoForge.EVENT_BUS.register(CarryInteractions.class);
         NeoForge.EVENT_BUS.register(CarryCommands.class);
         NeoForge.EVENT_BUS.register(dev.anya.carryeverything.house.PlacementLedger.class);
+        dev.anya.carryeverything.compat.CarryOnCompat.register(NeoForge.EVENT_BUS);
     }
 }

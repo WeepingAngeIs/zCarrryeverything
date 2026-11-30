@@ -106,27 +106,38 @@ public final class CarryPortals {
             var rebuilt=manager.restoreTree(snapshot,members);
             if(!rebuilt.success())throw new IllegalStateException(rebuilt.message());
             for(var e:members.values()){
-                e.getPersistentData().remove(MARKER);
-                SafeGround.find(destination,e,target.get(snapshot.rootId()),8,16).ifPresent(p->SafeGround.remember(e,destination,p));
+                var ground=SafeGround.find(destination,e,target.get(snapshot.rootId()),8,16);
+                if(ground.isEmpty())throw new IllegalStateException("No recovery ground for transferred rider "+e.getUUID());
+                SafeGround.remember(e,destination,ground.get());
             }
             Entity arrivedRoot=members.get(snapshot.rootId());
             task.transition().postDimensionTransition().onTransition(arrivedRoot);
+            for(var e:members.values())e.getPersistentData().remove(MARKER);
             tell(arrivedRoot,"Carry tree arrived together. /carry drop to put riders down.");
         }catch(RuntimeException ex){
             CarryEverything.LOGGER.warn("Carry portal transaction aborted; grounding the original members",ex);
             INTERNAL.set(true);
+            int unresolved=0;
             for(var entry:new ArrayList<>(members.entrySet())){
-                LivingEntity e=entry.getValue();Origin origin=origins.get(entry.getKey());
-                manager.detachAffected(e,false);
-                if(e.level()!=origin.level()){
-                    Entity returned=e.changeDimension(new DimensionTransition(origin.level(),origin.position(),Vec3.ZERO,origin.yaw(),origin.pitch(),DimensionTransition.DO_NOTHING));
-                    if(returned instanceof LivingEntity replacement){e=replacement;members.put(entry.getKey(),e);}
+                try {
+                    LivingEntity e=manager.entity(entry.getKey());
+                    if(e==null||e.isRemoved()){unresolved++;continue;}
+                    members.put(entry.getKey(),e);Origin origin=origins.get(entry.getKey());
+                    manager.detachAffected(e,false);
+                    if(e.level()!=origin.level()){
+                        Entity returned=e.changeDimension(new DimensionTransition(origin.level(),origin.position(),Vec3.ZERO,origin.yaw(),origin.pitch(),DimensionTransition.DO_NOTHING));
+                        if(returned instanceof LivingEntity replacement){e=replacement;members.put(entry.getKey(),e);}
+                    }
+                    // A third-party rollback veto never forces an unsafe teleport. Recover in the entity's actual dimension.
+                    if(SafeGround.ground(e,e.level()==origin.level()?origin.position():e.position()))e.getPersistentData().remove(MARKER);
+                    else unresolved++;
+                    e.setPortalCooldown();
+                }catch(RuntimeException recoveryFailure){
+                    unresolved++;
+                    CarryEverything.LOGGER.error("Portal recovery remains pending for {}; continuing with the other riders",entry.getKey(),recoveryFailure);
                 }
-                // A third-party rollback veto never forces an unsafe teleport. Recover in the entity's actual dimension.
-                if(SafeGround.ground(e,e.level()==origin.level()?origin.position():e.position()))e.getPersistentData().remove(MARKER);
-                e.setPortalCooldown();
             }
-            tell(members.get(snapshot.rootId()),"Travel was interrupted. Seating was cleared and available riders were grounded; see the server log for recovery details.");
+            tell(members.get(snapshot.rootId()),"Travel was interrupted. Seating cleared; pending recovery: "+unresolved+". See the server log for details.");
         }finally{INTERNAL.set(false);manager.endSuspension(snapshot);}
     }
 

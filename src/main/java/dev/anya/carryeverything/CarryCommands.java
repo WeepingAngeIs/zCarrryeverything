@@ -40,7 +40,7 @@ public final class CarryCommands {
                         .then(Commands.literal("all").executes(c -> drop(c.getSource().getPlayerOrException(),true))))
                 .then(Commands.literal("leave").executes(c -> { ServerPlayer p = c.getSource().getPlayerOrException(); CarryManager.get(p.server).detachAffected(p,true); return 1; }))
                 .then(Commands.literal("cancel").executes(c -> { BlockCarryService.cancelPickup(c.getSource().getPlayerOrException()); return 1; }))
-                .then(Commands.literal("recover").executes(c -> { ServerPlayer p = c.getSource().getPlayerOrException(); BlockCarryService.recover(p); CarryManager.get(p.server).recover(p); CarryInteractions.message(p, BlockCarryService.describe(p)); return 1; }))
+                .then(Commands.literal("recover").executes(c -> { ServerPlayer p = c.getSource().getPlayerOrException(); var result=BlockCarryService.recover(p); CarryManager.get(p.server).recover(p); CarryInteractions.message(p, result.message()); return result.success()?1:0; }))
                 .then(Commands.literal("status").executes(c -> { ServerPlayer p = c.getSource().getPlayerOrException(); var m = CarryManager.get(p.server); c.getSource().sendSuccess(() -> Component.literal("Carry: participation " + p.getPersistentData().getBoolean(CarryManager.ALLOW_KEY) + ", slot " + CarryInteractions.selected(p) + ", children " + m.childrenOf(p).size() + ". " + BlockCarryService.describe(p)), false); return 1; }))
                 .then(Commands.literal("give").requires(s -> s.hasPermission(2)).executes(c -> { c.getSource().getPlayerOrException().getInventory().add(new ItemStack(CarryItems.GLOVE.get())); return 1; }))
                 .then(Commands.literal("settings").requires(s -> s.hasPermission(2)).executes(c -> { c.getSource().sendSuccess(() -> Component.literal("Server settings: Seating | Carryable entities | Protected blocks | Tough blocks | Mob behavior | House prototype. Edit world/serverconfig/carryeverything-server.toml. Capacity " + CarryConfig.CAPACITY.get() + "; mob behavior " + CarryConfig.MOBS.get() + "; house prototype " + CarryConfig.HOUSES.get() + "."), false); return 1; }))
@@ -51,7 +51,7 @@ public final class CarryCommands {
                                     ServerPlayer p = c.getSource().getPlayerOrException();
                                     Entity carrier=EntityArgument.getEntity(c,"carrier"), rider=EntityArgument.getEntity(c,"rider");
                                     if (!(carrier instanceof LivingEntity a) || !(rider instanceof LivingEntity b)) return 0;
-                                    String denial=ClaimProtection.entityDenial(p,a); if (denial==null) denial=ClaimProtection.entityDenial(p,b);
+                                    String denial=ClaimProtection.entityDenial(p,a,CarryConfig.strings(CarryConfig.CLAIM_MODS)); if (denial==null) denial=ClaimProtection.entityDenial(p,b,CarryConfig.strings(CarryConfig.CLAIM_MODS));
                                     if (denial!=null) { CarryInteractions.message(p,denial); return 0; }
                                     try { var result=CarryManager.get(p.server).tryAttachMob(a,b,SeatSlot.parse(StringArgumentType.getString(c,"slot"))); CarryInteractions.message(p,result.message()); return result.success()?1:0; }
                                     catch (IllegalArgumentException e) { CarryInteractions.message(p,e.getMessage()); return 0; }

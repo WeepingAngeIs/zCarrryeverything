@@ -16,6 +16,9 @@ public final class ClaimProtection {
     public interface Adapter {
         boolean mayMove(ServerPlayer actor, ServerLevel level, BlockPos position,
                         CarryBlockPermissionEvent.Operation operation);
+        default boolean mayInteractEntity(ServerPlayer actor, ServerLevel level, BlockPos position, Entity target) {
+            return mayMove(actor, level, position, CarryBlockPermissionEvent.Operation.ENTITY_INTERACT);
+        }
     }
     private static final Map<String, Adapter> ADAPTERS = new HashMap<>();
 
@@ -28,6 +31,11 @@ public final class ClaimProtection {
 
     public static String denial(ServerPlayer actor, ServerLevel level, BlockPos position,
                                 CarryBlockPermissionEvent.Operation operation, List<String> claimModIds) {
+        return denial(actor, level, position, operation, claimModIds, null);
+    }
+
+    private static String denial(ServerPlayer actor, ServerLevel level, BlockPos position,
+                                 CarryBlockPermissionEvent.Operation operation, List<String> claimModIds, Entity target) {
         java.util.Set<String> providers = new java.util.LinkedHashSet<>(KNOWN_CLAIM_MODS);
         providers.addAll(claimModIds);
         for (String modId : providers) {
@@ -35,7 +43,10 @@ public final class ClaimProtection {
             Adapter adapter = ADAPTERS.get(modId);
             if (adapter == null) return "Block carrying is unavailable until a verified claim adapter is installed for " + modId + ".";
             try {
-                if (!adapter.mayMove(actor, level, position, operation)) return "The claim does not allow this block move.";
+                boolean allowed = operation == CarryBlockPermissionEvent.Operation.ENTITY_INTERACT
+                        ? adapter.mayInteractEntity(actor, level, position, target)
+                        : adapter.mayMove(actor, level, position, operation);
+                if (!allowed) return "The claim does not allow this carry interaction.";
             } catch (RuntimeException ex) {
                 return "The claim provider could not verify this block move.";
             }
@@ -51,8 +62,8 @@ public final class ClaimProtection {
     public static String entityDenial(ServerPlayer actor, Entity target, List<String> configuredProviders) {
         if (!(target.level() instanceof ServerLevel level) || actor.level() != level
                 || !level.mayInteract(actor, target.blockPosition())) return "World protection denies this entity interaction.";
-        String atTarget = denial(actor, level, target.blockPosition(), CarryBlockPermissionEvent.Operation.ENTITY_INTERACT, configuredProviders);
+        String atTarget = denial(actor, level, target.blockPosition(), CarryBlockPermissionEvent.Operation.ENTITY_INTERACT, configuredProviders, target);
         if (atTarget != null) return atTarget;
-        return denial(actor, level, actor.blockPosition(), CarryBlockPermissionEvent.Operation.ENTITY_INTERACT, configuredProviders);
+        return denial(actor, level, actor.blockPosition(), CarryBlockPermissionEvent.Operation.ENTITY_INTERACT, configuredProviders, target);
     }
 }

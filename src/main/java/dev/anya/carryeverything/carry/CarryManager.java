@@ -150,6 +150,8 @@ public final class CarryManager {
             return CarryResult.deny("Autonomous mobs cannot pick up players.");
         if (rider instanceof OwnableEntity owned && owned.getOwnerUUID() != null)
             return CarryResult.deny("Autonomous mobs cannot pick up owned entities.");
+        if (carrier instanceof OwnableEntity owned && owned.getOwnerUUID() != null)
+            return CarryResult.deny("Autonomous carrying does not change an owned pet's passengers.");
         if (!(carrier.level() instanceof ServerLevel level)
                 || !net.neoforged.neoforge.event.EventHooks.canEntityGrief(level, carrier))
             return CarryResult.deny("Mob interaction protections deny carrying here.");

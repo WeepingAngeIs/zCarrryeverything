@@ -3,6 +3,8 @@ package dev.anya.carryeverything.test;
 import com.mojang.authlib.GameProfile;
 import dev.anya.carryeverything.block.BlockCarryService;
 import dev.anya.carryeverything.carry.CarryManager;
+import dev.anya.carryeverything.carry.SafeGround;
+import dev.anya.carryeverything.carry.SeatSlot;
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
@@ -10,6 +12,8 @@ import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -20,7 +24,7 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.neoforge.common.util.FakePlayerFactory;
+import net.neoforged.neoforge.common.util.FakePlayer;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -41,7 +45,7 @@ public final class CarryEntryGameTests {
         pig.setNoAi(true);
         player.interactOn(pig, InteractionHand.MAIN_HAND);
         CarryManager manager = CarryManager.get(helper.getLevel().getServer());
-        helper.assertTrue(manager.isCarried(pig), "Glove Player.interactOn did not reach the carry handler");
+        helper.assertTrue(manager.isCarried(pig), diagnostics(player, pig, manager));
         helper.assertTrue(player.getUUID().equals(manager.carrierOf(pig)), "Pig has the wrong carrier");
         helper.assertTrue(pig.isPassenger(), "Carried pig lacks its actual seat passenger relationship");
         manager.detachAffected(pig, false);
@@ -56,7 +60,7 @@ public final class CarryEntryGameTests {
         pig.setNoAi(true);
         player.interactOn(pig, InteractionHand.MAIN_HAND);
         CarryManager manager = CarryManager.get(helper.getLevel().getServer());
-        helper.assertTrue(manager.isCarried(pig), "Configured non-minecraft entity did not attach");
+        helper.assertTrue(manager.isCarried(pig), diagnostics(player, pig, manager));
         manager.detachAffected(pig, false);
         helper.succeed();
     }
@@ -72,7 +76,7 @@ public final class CarryEntryGameTests {
         helper.assertTrue(!manager.isCarried(pig) && !pig.isPassenger(), "Canceled interaction bypassed protection");
         pig.removeTag("carry-ci-denied");
         player.interactOn(pig, InteractionHand.MAIN_HAND);
-        helper.assertTrue(manager.isCarried(pig), "Uncanceled paired interaction did not attach");
+        helper.assertTrue(manager.isCarried(pig), diagnostics(player, pig, manager));
         manager.detachAffected(pig, false);
         helper.succeed();
     }
@@ -114,7 +118,7 @@ public final class CarryEntryGameTests {
     }
 
     private static ServerPlayer actor(GameTestHelper helper) {
-        ServerPlayer player = FakePlayerFactory.get(helper.getLevel(),
+        ServerPlayer player = new EntryActor(helper.getLevel(),
                 new GameProfile(UUID.randomUUID(), "CarryEntryTest"));
         player.setGameMode(GameType.SURVIVAL);
         Vec3 pos = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(1, 1, 2)));
@@ -134,5 +138,22 @@ public final class CarryEntryGameTests {
         player.setXRot((float) -Math.toDegrees(Math.atan2(delta.y, Math.hypot(delta.x, delta.z))));
         player.gameMode.useItemOn(player, player.level(), player.getMainHandItem(), InteractionHand.MAIN_HAND,
                 new BlockHitResult(hit, Direction.WEST, pos, false));
+    }
+
+    private static String diagnostics(ServerPlayer player, LivingEntity target, CarryManager manager) {
+        String feedback = player instanceof EntryActor actor ? actor.feedback : "not captured";
+        return "Interaction did not attach: feedback=" + feedback
+                + "; canAttach=" + manager.canAttach(player, player, target, SeatSlot.HEAD)
+                + "; player=" + player.position() + "; target=" + target.position()
+                + "; sourceGround=" + SafeGround.safe(player.serverLevel(), target, target.position())
+                + "; seatClear=" + SafeGround.clear(player.serverLevel(), target,
+                        CarryManager.seatPosition(player, target, SeatSlot.HEAD, player.position()));
+    }
+
+    private static final class EntryActor extends FakePlayer {
+        private String feedback = "no feedback emitted";
+        private EntryActor(ServerLevel level, GameProfile profile) { super(level, profile); }
+        @Override
+        public void displayClientMessage(Component message, boolean actionBar) { feedback = message.getString(); }
     }
 }
