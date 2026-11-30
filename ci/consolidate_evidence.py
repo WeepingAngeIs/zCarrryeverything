@@ -28,6 +28,41 @@ historical_commits = {"46515225082": "3a67b17190b324220e69228cb886ce3ebd4a344f",
 captures = []
 reports = []
 binaries = []
+errors = []
+
+# Selection metadata describes intended inputs. Require separately recorded
+# exact-ID downloads and their extracted contents before treating them as
+# collected evidence; a downloader warning must never become a green batch.
+downloaded = source.get("downloadedArtifacts", [])
+def require_download(artifact, relative):
+    receipts = [row for row in downloaded if row.get("id") == artifact["id"]]
+    if len(receipts) != 1:
+        errors.append(f"Expected one verified download receipt for artifact {artifact['id']}: {relative}")
+    else:
+        receipt = receipts[0]
+        expected_hash = str(artifact.get("digest", "")).removeprefix("sha256:")
+        if (receipt.get("name") != artifact["name"] or receipt.get("directory") != relative
+                or not re.fullmatch(r"[0-9a-f]{64}", expected_hash)
+                or receipt.get("sha256") != expected_hash
+                or ("size_in_bytes" in artifact and receipt.get("bytes") != artifact["size_in_bytes"])):
+            errors.append(f"Download receipt disagrees with selected artifact {artifact['id']}: {relative}")
+    directory = OUT / relative
+    if not directory.is_dir() or not any(item.is_file() for item in directory.rglob("*")):
+        errors.append("Selected artifact directory is missing or empty: " + relative)
+
+for artifact in source["selectedArtifacts"]:
+    require_download(artifact, "current/" + artifact["name"])
+
+failed_startup_id = source.get("preservedFailedStartupArtifact")
+failed_startup_report = None
+if failed_startup_id is not None:
+    originals = [row for row in source.get("supersededArtifacts", []) if row.get("id") == failed_startup_id]
+    if len(originals) != 1:
+        errors.append("The preserved startup artifact is absent from source provenance: " + str(failed_startup_id))
+    else:
+        require_download(originals[0], "prior/startup-" + evidence_run)
+    failed_startup_report = "prior/startup-" + evidence_run + "/client-evidence/report.json"
+
 for path in sorted(OUT.rglob("*")):
     if not path.is_file():
         continue
@@ -69,7 +104,24 @@ for path in sorted(OUT.rglob("*")):
     if path.suffix == ".jar" and not path.name.endswith("-sources.jar"):
         binaries.append({"file": relative, "bytes": path.stat().st_size, "sha256": digest(path)})
 
-errors = []
+for job, artifact_kind in (("visual", "visual-evidence"), ("houseVisual", "house-visual-evidence")):
+    if source["jobs"][job] != "success":
+        continue
+    expected = "current/carryeverything-" + artifact_kind + "-" + evidence_run + "/client-evidence/report.json"
+    matching = [report for report in reports if report["file"] == expected]
+    if len(matching) != 1:
+        errors.append("A successful rendered job is missing its exact current report: " + expected)
+    elif not matching[0]["rendered"] or matching[0]["status"] != "passed":
+        errors.append("A successful rendered job requires a passing rendered report: " + expected)
+
+if failed_startup_report is not None:
+    matching = [report for report in reports if report["file"] == failed_startup_report]
+    if len(matching) != 1:
+        errors.append("The pinned failed startup report is missing: " + failed_startup_report)
+    elif (matching[0]["status"] != "failed" or matching[0]["rendered"]
+            or str(matching[0]["runId"]) != evidence_run or matching[0]["commit"] != evidence_commit):
+        errors.append("The preserved startup report disagrees with its failed source attempt: " + failed_startup_report)
+
 for capture in captures:
     capture["scenario"] = Path(capture["file"]).stem
     for report in reports:

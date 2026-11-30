@@ -229,23 +229,11 @@ jobs:
         with:
           script: |
             await require('./ci/resolve_evidence.js')({ github, context, core });
-      - name: Collect selected original reports and captures
-        if: steps.evidence_source.outputs.artifact_ids != ''
-        uses: actions/download-artifact@v4
+      - name: Download every exact artifact ID and verify its original ZIP digest
+        uses: actions/github-script@v7
         with:
-          github-token: ${{ github.token }}
-          run-id: ${{ steps.evidence_source.outputs.run_id }}
-          artifact-ids: ${{ steps.evidence_source.outputs.artifact_ids }}
-          path: build/evidence-batch/current
-      - name: Preserve the superseded native startup failure separately
-        if: steps.evidence_source.outputs.failed_startup_id != ''
-        uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ steps.evidence_source.outputs.run_id }}
-          artifact-ids: ${{ steps.evidence_source.outputs.failed_startup_id }}
-          merge-multiple: true
-          path: build/evidence-batch/prior/startup-46536118185
+          script: |
+            await require('./ci/download_evidence.js')({ github, context, core });
       - name: Reuse original headless 100-entity evidence
         uses: actions/download-artifact@v4
         with:

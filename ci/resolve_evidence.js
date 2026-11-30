@@ -57,6 +57,7 @@ module.exports = async ({ github, context, core }) => {
   const metadata = {
     sourceRunId: String(runId), sourceCommit: sourceRun.head_sha, sourceRunAttempt: sourceRun.run_attempt,
     sourceRunConclusion: sourceRun.conclusion, packagingOnly: evidenceOnly, jobs: outcomes,
+    preservedFailedStartupArtifact: pinned ? pinned.preservedFailedStartupArtifact || null : null,
     sourceJobDetails: jobs.filter(j => j.name !== 'evidence_batch').map(j => ({
       id: j.id, name: j.name, status: j.status, conclusion: j.conclusion, html_url: j.html_url
     })),

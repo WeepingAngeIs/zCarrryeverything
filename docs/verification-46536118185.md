@@ -152,7 +152,12 @@ a previous batch among its own inputs and assigned incorrect historical
 provenance. This is a collector failure, separate from the completed gameplay
 results above. The evidence-only collector uses exact inspected source artifact
 IDs, excludes previous batches, and preserves the earlier startup failure
-separately. It does not repeat builds or game tests. The resulting batch's
+separately. A subsequent download-action omission in packaging run 46539093119
+left out the successful native-core artifact even though it was selected;
+download completeness was caught during the final archive inspection. The
+collector now downloads every exact ID through REST, verifies the original ZIP
+digest and size, and requires all selected folders, download receipts and both
+successful native reports. It does not repeat builds or game tests. The resulting batch's
 `README.md`, `SOURCE.json` and `EVIDENCE-INDEX.json` identify its packaging run
 separately from this tested source run; the individual artifacts above remain
 the original evidence.
