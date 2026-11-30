@@ -7,8 +7,10 @@ import net.minecraft.world.entity.animal.Pig;
 import net.minecraft.world.level.Level;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
+import net.neoforged.neoforge.event.RegisterGameTestsEvent;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
@@ -29,6 +31,7 @@ public final class CarryTestMod {
     public CarryTestMod(IEventBus modBus) {
         ENTITIES.register(modBus);
         modBus.addListener(CarryTestMod::attributes);
+        modBus.addListener(CarryTestMod::compatibilityTests);
         if (Boolean.getBoolean("carryeverything.ci")) {
             NeoForge.EVENT_BUS.register(NetworkFixture.class);
         }
@@ -36,6 +39,10 @@ public final class CarryTestMod {
 
     private static void attributes(EntityAttributeCreationEvent event) {
         event.put(FIXTURE_PIG.get(), Pig.createAttributes().build());
+    }
+
+    private static void compatibilityTests(RegisterGameTestsEvent event) {
+        if (ModList.get().isLoaded("carryon")) event.register(CarryOnEntryGameTests.class);
     }
 
     /** A registered non-minecraft namespace entity; this is not a Cobblemon or Fae stand-in. */

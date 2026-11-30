@@ -27,6 +27,7 @@ jobs:
         run: |
           mkdir -p build/api-evidence
           javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.world.entity.Entity > build/api-evidence/Entity.javap.txt
+          javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.server.network.ServerGamePacketListenerImpl > build/api-evidence/ServerGamePacketListenerImpl.javap.txt
           javap -p -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.world.level.CollisionGetter net.minecraft.world.level.EntityGetter net.minecraft.world.phys.shapes.Shapes > build/api-evidence/CollisionApi.javap.txt
       - name: Server gameplay tests
         run: ./gradlew --no-daemon runGameTestServer
@@ -80,7 +81,6 @@ jobs:
             build/evidence/SHA256SUMS.txt
             build/evidence/provenance.json
   compatibility:
-    needs: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -98,6 +98,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Actual optional mod server entry tests
         run: ./gradlew --no-daemon -P${{ matrix.profile }} runGameTestServer
+      - uses: actions/setup-node@v4
+        if: matrix.profile == 'ftbTest'
+        with:
+          node-version: '22'
+      - name: Real connected-player FTB claim controls
+        if: matrix.profile == 'ftbTest'
+        env:
+          CARRY_TEST_FTB: 'true'
+        run: |
+          npm --prefix ci install --ignore-scripts --no-audit --no-fund
+          bash ci/run-network-tests.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -106,3 +117,4 @@ jobs:
           path: |
             build/gametest-server/logs/
             build/reports/
+            build/network-evidence/

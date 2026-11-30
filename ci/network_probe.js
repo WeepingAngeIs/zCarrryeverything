@@ -10,23 +10,62 @@ const fs = require('node:fs')
 const path = require('node:path')
 const net = require('node:net')
 const { EventEmitter } = require('node:events')
+const { createHash } = require('node:crypto')
 const protocol = require('minecraft-protocol')
+const minecraftData = require('minecraft-data')('1.21.1')
+
+// Recipe discovery is outside these tests. NeoForge can send custom ingredient
+// codecs in this one packet; retain its exact bytes for inspection instead of
+// interpreting them with minecraft-protocol's vanilla recipe schema. Inventory,
+// item use, movement, passengers, chat, and every other packet remain decoded.
+const customPackets = {
+  [minecraftData.version.majorVersion]: {
+    play: { toClient: { types: { packet_declare_recipes: 'restBuffer' } } }
+  }
+}
+
+class StrictClient extends protocol.Client {
+  setSerializer (state) {
+    super.setSerializer(state)
+    const parse = this.deserializer.parsePacketBuffer.bind(this.deserializer)
+    this.deserializer.parsePacketBuffer = buffer => {
+      try {
+        const parsed = parse(buffer)
+        if (parsed.metadata.size !== buffer.length) {
+          throw new Error(`Incomplete ${state} packet decoding: ${parsed.metadata.size}/${buffer.length} bytes`)
+        }
+        return parsed
+      } catch (error) {
+        // FullPacketParser otherwise prints partialReadError and silently drops
+        // the packet. Treat every unexpected decode failure as a fatal probe.
+        if (error.partialReadError) this.emit('error', error)
+        throw error
+      }
+    }
+  }
+}
 
 const host = process.env.CARRY_TEST_HOST || '127.0.0.1'
 const port = Number(process.env.CARRY_TEST_PORT || 25565)
 const evidence = process.env.CARRY_TEST_EVIDENCE || path.resolve('../build/network-evidence')
+const ftbMode = process.env.CARRY_TEST_FTB === 'true'
 fs.mkdirSync(evidence, { recursive: true })
 const packets = fs.createWriteStream(path.join(evidence, 'packets.ndjson'))
 const report = {
   started: new Date().toISOString(),
   protocol: '1.21.1',
   implementation: 'minecraft-protocol@1.68.0',
-  realTcpClients: 4,
+  commit: process.env.GITHUB_SHA || null,
+  workflowRun: process.env.GITHUB_RUN_ID || null,
+  requestedTcpClients: 4,
+  realTcpClients: 0,
   renderedNeoForgeClients: false,
   faePackTested: false,
   scaleAttributeProxyOnly: true,
   thirdPartyClaimModsTested: false,
   actualHundredPlayerTest: false,
+  profile: ftbMode ? 'actual-ftb-claims' : 'standalone',
+  opaquePackets: ['play.toClient.declare_recipes'],
   tests: [],
   limitations: [
     'Protocol clients exercise real login and server packet handling, but do not render Minecraft.',
@@ -37,6 +76,16 @@ const report = {
 let currentTest = null
 let sentPackets = 0
 let receivedPackets = 0
+let infrastructureFailure = null
+class InfrastructureError extends Error {}
+function failInfrastructure (message, cause) {
+  const error = new InfrastructureError(message, cause ? { cause } : undefined)
+  infrastructureFailure ||= error
+  return error
+}
+function requireInfrastructure () {
+  if (infrastructureFailure) throw infrastructureFailure
+}
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 const ticks = n => delay(n * 50)
 const log = (kind, value) => packets.write(JSON.stringify({ at: new Date().toISOString(), kind, ...value }) + '\n')
@@ -52,12 +101,21 @@ class Rcon extends EventEmitter {
     this.buffer = Buffer.alloc(0)
     this.nextId = 10
     this.queue = Promise.resolve()
+    this.expectedClose = false
+    this.closed = false
   }
 
   async connect () {
     this.socket = net.createConnection({ host, port: Number(process.env.CARRY_TEST_RCON_PORT || 25575) })
-    this.socket.on('data', chunk => this.read(chunk))
-    this.socket.on('error', error => this.emit('transportError', error))
+    this.socket.setNoDelay(true)
+    this.socket.on('data', chunk => {
+      try { this.read(chunk) } catch (error) { this.transportFailed(error) }
+    })
+    this.socket.on('error', error => this.transportFailed(error))
+    this.socket.on('close', () => {
+      this.closed = true
+      if (!this.expectedClose) this.transportFailed(new Error('RCON socket closed unexpectedly'))
+    })
     await new Promise((resolve, reject) => {
       this.socket.once('connect', resolve)
       this.socket.once('error', reject)
@@ -74,6 +132,11 @@ class Rcon extends EventEmitter {
     })
     this.write(1, 3, process.env.CARRY_TEST_RCON_PASSWORD || 'carry-ci-local-only')
     await authenticated
+  }
+
+  transportFailed (cause) {
+    this.closed = true
+    this.emit('transportError', failInfrastructure('RCON transport failed: ' + cause.message, cause))
   }
 
   read (chunk) {
@@ -100,12 +163,18 @@ class Rcon extends EventEmitter {
 
   command (command) {
     const operation = this.queue.then(() => new Promise((resolve, reject) => {
+      requireInfrastructure()
+      if (this.closed) throw failInfrastructure('RCON command on a closed socket: ' + command)
       const id = this.nextId
       const fence = id + 1
       this.nextId += 2
       const chunks = []
-      const timeout = setTimeout(() => finish(new Error('RCON command timed out: ' + command)), 20000)
+      let fenceSent = false
+      let finished = false
+      const timeout = setTimeout(() => finish(failInfrastructure('RCON command timed out: ' + command)), 10000)
       const finish = error => {
+        if (finished) return
+        finished = true
         clearTimeout(timeout)
         this.off('frame', receive)
         this.off('transportError', fail)
@@ -113,21 +182,29 @@ class Rcon extends EventEmitter {
       }
       const fail = error => finish(error)
       const receive = frame => {
-        if (frame.id === id) chunks.push(frame.text)
+        if (frame.id === id) {
+          chunks.push(frame.text)
+          if (!fenceSent) {
+            // Minecraft's RCON reader expects one request per socket read.
+            // Sending both requests together can coalesce into one TCP read,
+            // causing the server to close the connection. The first response
+            // proves the original request has already been consumed.
+            fenceSent = true
+            this.write(fence, 2, 'list')
+          }
+        }
         if (frame.id === fence) finish()
       }
       this.on('frame', receive)
       this.on('transportError', fail)
       this.write(id, 2, command)
-      // A distinct response ID ends a possibly multi-frame (>4096 byte) snapshot.
-      this.write(fence, 2, 'list')
       log('admin-command', { command })
     }))
     this.queue = operation.catch(() => {})
     return operation
   }
 
-  close () { this.socket?.end() }
+  close () { this.expectedClose = true; this.socket?.end() }
 }
 
 const interesting = new Set([
@@ -155,6 +232,7 @@ class Actor {
     this.failure = null
     this.client = protocol.createClient({
       host, port, username: this.name, auth: 'offline', version: '1.21.1',
+      Client: StrictClient, customPackets,
       disableChatSigning: true,
       clientSettings: { viewDistance: 3 }
     })
@@ -163,6 +241,7 @@ class Actor {
     const timeout = setTimeout(() => readyReject(new Error(this.name + ' login/position timed out')), 30000)
     this.client.on('error', error => {
       this.failure = error.toString()
+      failInfrastructure(this.name + ' protocol error: ' + this.failure, error)
       log('client-error', { actor: this.name, error: this.failure })
       readyReject(error)
     })
@@ -170,7 +249,11 @@ class Actor {
       this.disconnected = true
       clearInterval(this.heartbeat)
       log('client-end', { actor: this.name, expected: this.expectedEnd, reason })
-      if (!this.expectedEnd) this.failure = 'Unexpected disconnect: ' + reason
+      if (!this.expectedEnd) {
+        this.failure = 'Unexpected disconnect: ' + reason
+        failInfrastructure(this.name + ': ' + this.failure)
+        readyReject(infrastructureFailure)
+      }
     })
     this.client.on('packet', (data, metadata) => {
       receivedPackets++
@@ -179,9 +262,19 @@ class Actor {
       }
     })
     this.client.on('login', data => { this.id = data.entityId })
+    this.client.on('declare_recipes', data => {
+      if (!Buffer.isBuffer(data)) {
+        failInfrastructure('Opaque recipe packet schema was not applied')
+        return
+      }
+      const hash = createHash('sha256').update(data).digest('hex')
+      const filename = 'recipes-' + hash + '.bin'
+      fs.writeFileSync(path.join(evidence, filename), data)
+      log('opaque-packet', { actor: this.name, packet: 'declare_recipes', bytes: data.length, sha256: hash, file: filename })
+    })
     // NeoForge starts configuration with ping(0); vanilla-compatible clients
     // must answer it before the server begins registry/configuration packets.
-    this.client.on('ping', data => this.send('pong', { id: data.id }))
+    this.client.on('ping', data => { if (!infrastructureFailure) this.send('pong', { id: data.id }) })
     this.client.on('respawn', () => { this.respawns++ })
     this.client.on('set_passengers', data => this.mountPackets.push(data))
     this.client.on('window_items', data => {
@@ -193,8 +286,9 @@ class Actor {
         this.stateId = data.stateId
       }
     })
-    this.client.on('chunk_batch_finished', () => this.send('chunk_batch_received', { chunksPerTick: 64 }))
+    this.client.on('chunk_batch_finished', () => { if (!infrastructureFailure) this.send('chunk_batch_received', { chunksPerTick: 64 }) })
     this.client.on('position', data => {
+      if (infrastructureFailure) return
       const relative = (name, mask) => typeof data.flags === 'object' ? !!data.flags[name] : !!(data.flags & mask)
       for (const [name, mask] of [['x', 1], ['y', 2], ['z', 4], ['yaw', 8], ['pitch', 16]]) {
         this.position[name] = Number(data[name]) + (relative(name, mask) ? this.position[name] : 0)
@@ -205,7 +299,7 @@ class Actor {
     })
     this.client.on('playerJoin', () => {
       this.heartbeat = setInterval(() => {
-        if (this.client.state === 'play' && !this.disconnected) this.send('flying', { onGround: true }, false)
+        if (!infrastructureFailure && this.client.state === 'play' && !this.disconnected) this.send('flying', { onGround: true }, false)
       }, 50)
     })
     try { await ready } finally { clearTimeout(timeout) }
@@ -213,6 +307,7 @@ class Actor {
   }
 
   send (packet, data, record = true) {
+    requireInfrastructure()
     if (this.disconnected) throw new Error(this.name + ' is disconnected')
     sentPackets++
     if (record) log('sent', { actor: this.name, packet, data })
@@ -329,6 +424,7 @@ async function tree (kind = 'tree', shoulder = true) {
 }
 
 async function run (name, action) {
+  requireInfrastructure()
   const item = { name, started: new Date().toISOString(), assertions: [], status: 'running' }
   report.tests.push(item)
   currentTest = item
@@ -340,11 +436,14 @@ async function run (name, action) {
   } catch (error) {
     item.status = 'failed'; item.error = error.stack || error.toString()
     process.stderr.write('FAIL ' + name + ': ' + error.message + '\n')
-    try { item.failureState = await state() } catch (snapshotError) { item.snapshotError = snapshotError.toString() }
+    if (!infrastructureFailure) {
+      try { item.failureState = await state() } catch (snapshotError) { item.snapshotError = snapshotError.toString() }
+    }
   }
   item.durationMs = Date.now() - begin
   currentTest = null
   fs.writeFileSync(path.join(evidence, 'report.json'), JSON.stringify(report, null, 2))
+  requireInfrastructure()
 }
 
 async function aimSource () {
@@ -374,14 +473,83 @@ async function attemptPlace () {
   return state()
 }
 
+async function actualFtbClaims () {
+  report.limitations = report.limitations.filter(line => !line.includes('third-party protection'))
+  report.limitations.push('The FTB profile tests actual installed FTB Chunks/Teams server permissions with real protocol clients; its graphical interfaces and other claim mods are not tested.')
+  await run('actual-ftb-owner-and-unallied-pickup-paired-controls', async () => {
+    await setup('block-chest')
+    let s = await state()
+    check('actual FTB provider is installed and query is ready', !!s.ftb && s.ftb.players.CarryA.source.ready, { ftb: s.ftb })
+    check('fresh source chunk starts unclaimed', !s.ftb.players.CarryA.source.claimed)
+    check('unallied player can edit unclaimed land before claim', s.ftb.players.CarryB.source.blockEditAllowed && s.ftb.players.CarryB.source.blockInteractAllowed)
+    A.command('ftbteams party create CarryTest')
+    await ticks(12)
+    A.command('ftbchunks claim')
+    s = await until(v => v.ftb?.players.CarryA.source.claimed && v.ftb.players.CarryA.source.ownerId === v.actors.CarryA.uuid, 'actual owner claim command', 12000)
+    const owner = s.ftb.players.CarryA.source, stranger = s.ftb.players.CarryB.source
+    check('owner permission is positive without admin bypass', owner.actorMember && owner.blockEditAllowed && owner.blockInteractAllowed && !owner.bypassProtection, { owner })
+    check('unallied player is denied by the real claim', !stranger.actorMember && !stranger.actorAlly && !stranger.blockEditAllowed && !stranger.bypassProtection, { stranger })
+    await B.move(s.actors.CarryB, { x: 3.5, y: 65, z: 0.5 })
+    s = await state()
+    B.lookAt(s.actors.CarryB, { x: 3, y: 65.5, z: 0.5 })
+    await ticks(2)
+    B.clickBlock({ x: 2, y: 65, z: 0 }, 5, { x: 1, y: 0.5, z: 0.5 })
+    await ticks(12)
+    s = await state()
+    check('unallied packet pickup preserves source and custody', s.source.block === 'minecraft:chest' && s.source.fingerprint === s.expectedChest && !s.actors.CarryB.heldBlock)
+    check('no synthetic denial fixture caused the FTB rejection', Object.values(s.denials).every(count => count === 0))
+    await acquireBlock()
+    s = await attemptPlace()
+    check('owner normal pickup and placement succeeds in the same claim', s.destination.block === 'minecraft:chest' && s.destination.fingerprint === s.expectedChest && !s.actors.CarryA.heldBlock)
+    report.actualClaimProvider = { versions: s.ftb.versions, owner: s.ftb.players.CarryA.source, unallied: s.ftb.players.CarryB.source }
+  })
+
+  await run('actual-ftb-destination-denial-and-party-member-retry', async () => {
+    await setup('ftb-outside')
+    let s = await state()
+    const policy = s.ftb.players.CarryB
+    check('source is editable unclaimed land', policy.outsideSource.ready && !policy.outsideSource.claimed && policy.outsideSource.blockEditAllowed)
+    check('destination is the owner claim and denies unrelated player', policy.claimedDestination.claimed && !policy.claimedDestination.blockEditAllowed && !policy.claimedDestination.bypassProtection)
+    B.lookAt(s.actors.CarryB, { x: -2, y: 65.5, z: 3.5 })
+    await ticks(2)
+    B.clickBlock({ x: -2, y: 65, z: 3 }, 4, { x: 0, y: 0.5, z: 0.5 })
+    s = await until(v => v.actors.CarryB.heldBlock && v.outsideSource.block === 'minecraft:air', 'unallied player acquires its unclaimed source chest', 12000)
+    await B.move(s.actors.CarryB, { x: -0.5, y: 65, z: 3.5 })
+    s = await state()
+    B.lookAt(s.actors.CarryB, { x: 0.5, y: 65, z: 3.5 })
+    await ticks(2)
+    B.clickBlock({ x: 0, y: 64, z: 3 }, 1, { x: 0.5, y: 1, z: 0.5 })
+    await ticks(8)
+    s = await state()
+    check('actual destination claim denies placement without losing cargo', s.claimedDestination.block === 'minecraft:air' && s.actors.CarryB.heldBlock && s.outsideSource.block === 'minecraft:air')
+    check('destination denial uses no synthetic fixture', Object.values(s.denials).every(count => count === 0))
+    A.command('ftbteams party invite CarryB')
+    await ticks(10)
+    B.command('ftbteams party join CarryTest')
+    s = await until(v => v.ftb.players.CarryB.claimedDestination.actorMember && v.ftb.players.CarryB.claimedDestination.blockEditAllowed, 'real invite and party join changes member rights', 12000)
+    check('member positive control retains normal protection settings', !s.ftb.players.CarryB.claimedDestination.bypassProtection)
+    B.lookAt(s.actors.CarryB, { x: 0.5, y: 65, z: 3.5 })
+    B.clickBlock({ x: 0, y: 64, z: 3 }, 1, { x: 0.5, y: 1, z: 0.5 })
+    s = await until(v => v.claimedDestination.block === 'minecraft:chest' && !v.actors.CarryB.heldBlock, 'authorized member places its retained chest')
+    check('same filled chest survives denied-then-authorized placement', s.claimedDestination.fingerprint === s.expectedChest && s.outsideSource.block === 'minecraft:air')
+    report.actualClaimMember = s.ftb.players.CarryB.claimedDestination
+  })
+  report.thirdPartyClaimModsTested = report.tests.every(test => test.status === 'passed')
+}
+
 async function main () {
   await rcon.connect()
   await Promise.all(Object.values(actors).map(actor => actor.connect()))
   await rcon.command('op CarryA')
   const initial = await state()
   report.initialPlayers = initial.actors
+  report.realTcpClients = Object.keys(initial.actors).length
   if (Object.keys(initial.actors).length !== 4 || !Object.values(initial.actors).every(p => p.realPlayer)) {
     throw new Error('The harness did not establish four real ServerPlayers')
+  }
+  if (ftbMode) {
+    await actualFtbClaims()
+    return
   }
 
   await run('explicit-consent-and-normal-entity-interaction', async () => {

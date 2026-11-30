@@ -53,8 +53,9 @@ def main() -> int:
                CARRY_TEST_RCON_PORT="25575", CARRY_TEST_RCON_PASSWORD="carry-ci-local-only",
                CARRY_TEST_EVIDENCE=str(EVIDENCE))
     with (EVIDENCE / "dedicated-server.log").open("w", encoding="utf-8") as output:
+        profile = ["-PftbTest"] if os.environ.get("CARRY_TEST_FTB") == "true" else []
         process = subprocess.Popen(
-            [str(ROOT / "gradlew"), "--no-daemon", "runNetworkServer"],
+            [str(ROOT / "gradlew"), "--no-daemon", *profile, "runNetworkServer"],
             cwd=ROOT, env=env, stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT,
             text=True,
         )

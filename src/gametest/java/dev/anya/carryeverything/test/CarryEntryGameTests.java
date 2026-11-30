@@ -126,7 +126,7 @@ public final class CarryEntryGameTests {
         helper.succeed();
     }
 
-    private static ServerPlayer actor(GameTestHelper helper) {
+    static ServerPlayer actor(GameTestHelper helper) {
         // Prepare the collision scene explicitly rather than depending on how
         // the GameTest server positions template layers above its flat world.
         for (int x = 0; x < 8; x++) for (int z = 0; z < 8; z++) {

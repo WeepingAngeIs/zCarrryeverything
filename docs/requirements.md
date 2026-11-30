@@ -10,6 +10,8 @@ Safe drop, self-dismount, root and mid-tree logout/death, passenger logout/rejoi
 
 Block transfer has explicit source and placement permission checks, inventory/state custody, broad configurable tags/IDs, and fail-closed unsupported cases. Bedrock, unbreakable/immune blocks, protected dungeon or mechanic blocks and walls never move. Hardness and the actual held mining tool determine pickup time; obsidian cannot become an instant pickup. Carry On coexistence uses an explicit nonempty Carry Glove and does not replace empty-hand interactions.
 
+Ordinary spawner pickup belongs inside this same mod and JAR. The server requires actual Creative mode, a verified eligible vanilla spawner, and the normal source/placement protections. Survival, Adventure, Spectator and indirect movement through seats or houses cannot bypass the rule. Protected dungeon/mechanic spawners, unknown modded spawners and unproven generated spawners remain immovable even in Creative. Verify both single-block and house denial paths, authorized Creative pickup/place with complete spawner data, and protected/claim-denied paired controls.
+
 ## Evidence
 
 Test real network connections where practical, including small/tall body geometry, branching/nested/hand seats, seated mining/eating/item switching, doors, portal round trip/drop/blocked transfer, mid-tree logout/reconnect, protected and inventory block cases. Stress/profile 100 entities separately from connected-player evidence. Mark absent actual Fae/Cobblemon/claim/modded integration evidence honestly.

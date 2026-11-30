@@ -336,8 +336,7 @@ public final class CarryManager {
             if (!fits) {
                 SafeRoot previous = safeRoots.get(rootId);
                 if (previous != null && SafeGround.clear(level, root, previous.position())) {
-                    SafeGround.move(root, previous.position());
-                    root.setYRot(previous.yaw()); root.setXRot(previous.pitch());
+                    SafeGround.correctPosition(root, previous.position(), previous.yaw(), previous.pitch());
                     positions = plannedSubtree(root, previous.position());
                     boolean oldFits = true;
                     for (var entry : positions.entrySet()) {

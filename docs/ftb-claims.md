@@ -8,6 +8,14 @@ The adapter delegates to `FTBChunksAPI.api().getManager().shouldPreventInteracti
 
 Delegating to the manager preserves the provider's own decisions for party membership, allies, public/private permissions, player permission overrides and already configured admin-bypass state. Ordinary NeoForge right-click, break and placement protections still run in addition to the adapter. The adapter does not infer that having a claim establishes block placement provenance.
 
+## Claim presence and test diagnostics
+
+`ClaimProtection.hasAuthorizedClaim(player, level, pos, configuredProviders)` is the separate source gate intended for a later house scanner. It requires a loaded position in the player's current dimension, ordinary world edit eligibility, approval for both block operations from **every** detected known or configured claim provider, and a positive authorized-claim result from at least one registered adapter. Without a claim provider, in unclaimed wilderness, with an unsupported provider, or on an API error, it returns false. This predicate does not substitute for placement provenance, safe-block validation, or the normal break/place event checks before changing blocks.
+
+For FTB, positive claim presence is `ClaimedChunkManager.getChunk(new ChunkDimPos(level, pos)) != null`, followed by the same full EDIT_BLOCK and INTERACT_BLOCK policy checks used for basic carry. The public FTB Library constructor is `ChunkDimPos(Level, BlockPos)`; it derives the dimension and correct chunk coordinates without loading or claiming a chunk. An adapter implementing only `mayMove` cannot accidentally qualify wilderness: `Adapter.containsAuthorizedClaim` defaults to false.
+
+`FtbChunksAdapter.inspectClaim(player, level, pos)` is a read-only server diagnostic for the hosted multiplayer tests. Its `ClaimSnapshot` reports provider readiness separately from unclaimed land, the actual claimed team's UUID and owner UUID, the actor's member/ally status, the normal edit/interaction results, and the actor's existing protection-bypass flag. The UUID fields are null for unclaimed or unavailable results. Tests must require `ready`, check the expected claim owner, and check `bypassProtection == false`; a denied operation caused by an unavailable adapter is not proof that a working claim policy rejected it. This diagnostic does not itself authorize a block move and does not change a team, policy, claim, or bypass flag.
+
 ## Explicit cross-dimension limitation
 
 FTB's public `shouldPreventInteraction` resolves the dimension from `actor.level()`. It cannot safely authorize coordinates in another dimension before the player has travelled there. It also evaluates dimension-specific no-wilderness rules and player permission overrides through that actor context. Carry Everything therefore **denies a cross-dimension adapter query**; it does not temporarily teleport or spoof a player's level to pass a claim check.
@@ -21,6 +29,10 @@ Reviewed FTB Chunks 1.21.1 commit: `1d40219adef434233f976bc9f71f53d549aad9eb`.
 - [Public API and manager readiness](https://github.com/FTBTeam/FTB-Chunks/blob/1d40219adef434233f976bc9f71f53d549aad9eb/common/src/main/java/dev/ftb/mods/ftbchunks/api/FTBChunksAPI.java)
 - [Public interaction check and bypass semantics](https://github.com/FTBTeam/FTB-Chunks/blob/1d40219adef434233f976bc9f71f53d549aad9eb/common/src/main/java/dev/ftb/mods/ftbchunks/api/ClaimedChunkManager.java)
 - [Public action policies](https://github.com/FTBTeam/FTB-Chunks/blob/1d40219adef434233f976bc9f71f53d549aad9eb/common/src/main/java/dev/ftb/mods/ftbchunks/api/Protection.java)
+- [Public claim ownership and team data](https://github.com/FTBTeam/FTB-Chunks/blob/1d40219adef434233f976bc9f71f53d549aad9eb/common/src/main/java/dev/ftb/mods/ftbchunks/api/ClaimedChunk.java)
+- [Public member and ally queries](https://github.com/FTBTeam/FTB-Chunks/blob/1d40219adef434233f976bc9f71f53d549aad9eb/common/src/main/java/dev/ftb/mods/ftbchunks/api/ChunkTeamData.java)
+- [FTB Library dimension/chunk constructor](https://github.com/FTBTeam/FTB-Library/blob/3597081b5c87cfb998c32ee3c9d863e6b6e20454/common/src/main/java/dev/ftb/mods/ftblibrary/math/ChunkDimPos.java)
+- [FTB Teams public team/owner identity](https://github.com/FTBTeam/FTB-Teams/blob/61da4114cf46c651fa3575bbd00bcf654133dd66/common/src/main/java/dev/ftb/mods/ftbteams/api/Team.java)
 - [Actual manager implementation, including wilderness and bypass rules](https://github.com/FTBTeam/FTB-Chunks/blob/1d40219adef434233f976bc9f71f53d549aad9eb/common/src/main/java/dev/ftb/mods/ftbchunks/data/ClaimedChunkManagerImpl.java)
 - [Team privacy/member/ally handling](https://github.com/FTBTeam/FTB-Chunks/blob/1d40219adef434233f976bc9f71f53d549aad9eb/common/src/main/java/dev/ftb/mods/ftbchunks/data/ChunkTeamDataImpl.java)
 - [NeoForge action-policy selection](https://github.com/FTBTeam/FTB-Chunks/blob/1d40219adef434233f976bc9f71f53d549aad9eb/neoforge/src/main/java/dev/ftb/mods/ftbchunks/neoforge/FTBChunksExpectedImpl.java)

@@ -153,4 +153,26 @@ public final class SafeGround {
             player.connection.teleport(position.x, position.y, position.z, player.getYRot(), player.getXRot());
         } else entity.teleportTo(position.x, position.y, position.z);
     }
+
+    /**
+     * Correct a moving carrier without applying dismount/recovery posture changes.
+     * Rotation is restored before the player teleport packet is sent, so the client
+     * and server agree on the orientation whose carried geometry passed clearance.
+     */
+    public static void correctPosition(Entity entity, Vec3 position, float yaw, float pitch) {
+        Pose pose = entity.getPose();
+        boolean shifting = entity.isShiftKeyDown(), onGround = entity.onGround();
+        float fallDistance = entity.fallDistance;
+        entity.setYRot(yaw);
+        entity.setXRot(pitch);
+        entity.setDeltaMovement(Vec3.ZERO);
+        if (entity instanceof ServerPlayer player) {
+            player.connection.teleport(position.x, position.y, position.z, yaw, pitch);
+        } else entity.teleportTo(position.x, position.y, position.z);
+        // Keep this contract even if another mod changes posture during teleport.
+        if (entity.getPose() != pose) entity.setPose(pose);
+        if (entity.isShiftKeyDown() != shifting) entity.setShiftKeyDown(shifting);
+        if (entity.onGround() != onGround) entity.setOnGround(onGround);
+        entity.fallDistance = fallDistance;
+    }
 }

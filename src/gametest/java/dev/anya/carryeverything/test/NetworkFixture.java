@@ -7,6 +7,7 @@ import com.mojang.brigadier.arguments.BoolArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import dev.anya.carryeverything.block.BlockCarryService;
 import dev.anya.carryeverything.block.CarryBlockPermissionEvent;
+import dev.anya.carryeverything.block.FtbChunksAdapter;
 import dev.anya.carryeverything.carry.CarryManager;
 import dev.anya.carryeverything.carry.SafeGround;
 import java.util.ArrayList;
@@ -58,6 +59,7 @@ import net.neoforged.neoforge.event.entity.EntityTravelToDimensionEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
+import net.neoforged.fml.ModList;
 
 /**
  * World preparation and observations only. The Node probe sends the gameplay
@@ -77,6 +79,8 @@ public final class NetworkFixture {
     public static final BlockPos SOURCE = new BlockPos(2, 65, 0);
     public static final BlockPos DESTINATION = new BlockPos(4, 65, 0);
     public static final BlockPos DOOR = new BlockPos(5, 65, 0);
+    public static final BlockPos FTB_OUTSIDE_SOURCE = new BlockPos(-2, 65, 3);
+    public static final BlockPos FTB_CLAIMED_DESTINATION = new BlockPos(0, 65, 3);
     private static BlockPos minePosition;
     private static String expectedChest;
     private static String expectedSpawner;
@@ -217,7 +221,7 @@ public final class NetworkFixture {
         server.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, server);
         level.setDayTime(6000);
         level.setDefaultSpawnPos(new BlockPos(0, 65, 0), 0);
-        boolean blockStage = requested.startsWith("block-");
+        boolean blockStage = requested.startsWith("block-") || requested.equals("ftb-outside");
         for (int i = 0; i < NAMES.length; i++) {
             ServerPlayer player = actor(server, NAMES[i]);
             player.setGameMode(GameType.SURVIVAL);
@@ -236,6 +240,9 @@ public final class NetworkFixture {
             player.getInventory().setItem(3, new ItemStack(Items.APPLE, 5));
             player.getInventory().selected = 0;
             player.inventoryMenu.broadcastChanges();
+        }
+        if (requested.equals("ftb-outside")) {
+            actor(server, "CarryB").teleportTo(level, -3.5, 65, 3.5, Set.of(), 0, 0);
         }
         switch (requested) {
             case "tree", "logout", "death", "reset" -> { }
@@ -274,9 +281,10 @@ public final class NetworkFixture {
                 portal(nether, 2);
                 denyTravel = requested.equals("portal-blocked");
             }
-            case "block-chest", "block-denied", "block-place-denied", "block-break-denied" -> {
-                level.setBlock(SOURCE, Blocks.CHEST.defaultBlockState(), 3);
-                ChestBlockEntity chest = (ChestBlockEntity) level.getBlockEntity(SOURCE);
+            case "block-chest", "block-denied", "block-place-denied", "block-break-denied", "ftb-outside" -> {
+                BlockPos chestPosition = requested.equals("ftb-outside") ? FTB_OUTSIDE_SOURCE : SOURCE;
+                level.setBlock(chestPosition, Blocks.CHEST.defaultBlockState(), 3);
+                ChestBlockEntity chest = (ChestBlockEntity) level.getBlockEntity(chestPosition);
                 ItemStack diamonds = new ItemStack(Items.DIAMOND, 7);
                 diamonds.set(DataComponents.CUSTOM_NAME, Component.literal("Carry CI payload"));
                 CompoundTag identity = new CompoundTag();
@@ -473,6 +481,8 @@ public final class NetworkFixture {
         result.add("source", blockState(server.overworld(), SOURCE));
         result.add("destination", blockState(server.overworld(), DESTINATION));
         result.add("door", blockState(server.overworld(), DOOR));
+        result.add("outsideSource", blockState(server.overworld(), FTB_OUTSIDE_SOURCE));
+        result.add("claimedDestination", blockState(server.overworld(), FTB_CLAIMED_DESTINATION));
         if (expectedChest != null) result.addProperty("expectedChest", expectedChest);
         if (expectedSpawner != null) result.addProperty("expectedSpawner", expectedSpawner);
         if (minePosition != null) {
@@ -487,6 +497,27 @@ public final class NetworkFixture {
             if (type.getNamespace().equals("carryeverything") && type.getPath().equals("seat") && !entity.isRemoved()) seats++;
         }
         result.addProperty("liveSeatEntities", seats);
+        if (ModList.get().isLoaded("ftbchunks")) {
+            JsonObject ftb = new JsonObject();
+            JsonObject versions = new JsonObject();
+            for (String mod : List.of("ftbchunks", "ftbteams", "ftblibrary", "architectury")) {
+                ModList.get().getModContainerById(mod).ifPresent(container ->
+                        versions.addProperty(mod, container.getModInfo().getVersion().toString()));
+            }
+            ftb.add("versions", versions);
+            JsonObject permissions = new JsonObject();
+            for (String name : NAMES) {
+                ServerPlayer player = server.getPlayerList().getPlayerByName(name);
+                if (player == null) continue;
+                JsonObject policy = new JsonObject();
+                policy.add("source", JSON.toJsonTree(FtbChunksAdapter.inspectClaim(player, server.overworld(), SOURCE)));
+                policy.add("outsideSource", JSON.toJsonTree(FtbChunksAdapter.inspectClaim(player, server.overworld(), FTB_OUTSIDE_SOURCE)));
+                policy.add("claimedDestination", JSON.toJsonTree(FtbChunksAdapter.inspectClaim(player, server.overworld(), FTB_CLAIMED_DESTINATION)));
+                permissions.add(name, policy);
+            }
+            ftb.add("players", permissions);
+            result.add("ftb", ftb);
+        }
         return result;
     }
 
