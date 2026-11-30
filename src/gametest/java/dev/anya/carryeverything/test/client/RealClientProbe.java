@@ -11,6 +11,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
@@ -22,6 +26,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -31,6 +36,7 @@ import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.client.event.RenderLivingEvent;
 
 /**
  * Actions-only control of actual, rendering NeoForge clients in an isolated local
@@ -54,6 +60,9 @@ public final class RealClientProbe {
     private static Direction miningFace;
     private static boolean screenshotPending;
     private static boolean aimedActionPending;
+    private static final Set<UUID> pigsThisFrame = new HashSet<>();
+    private static final Set<UUID> observedPigs = new HashSet<>();
+    private static List<UUID> pigsLastFrame = List.of();
 
     private RealClientProbe() {}
 
@@ -79,6 +88,17 @@ public final class RealClientProbe {
         frames++;
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.player != null && minecraft.level != null && minecraft.screen == null) worldFrames++;
+        pigsLastFrame = pigsThisFrame.stream().sorted().toList();
+        pigsThisFrame.clear();
+    }
+
+    /** Rendering observations only; a submitted pig may still be partly occluded. */
+    @SubscribeEvent
+    public static void afterLivingRender(RenderLivingEvent.Post<?, ?> event) {
+        if (ENABLED && event.getEntity().getType() == EntityType.PIG
+                && (observedPigs.isEmpty() || observedPigs.contains(event.getEntity().getUUID()))) {
+            pigsThisFrame.add(event.getEntity().getUUID());
+        }
     }
 
     @SubscribeEvent
@@ -146,6 +166,12 @@ public final class RealClientProbe {
                 || minecraft.getConnection() == null) throw new IllegalStateException("Client is not in a world");
         switch (operation) {
             case "wait" -> { }
+            case "observe_entities" -> {
+                JsonArray ids = next.getAsJsonArray("uuids");
+                if (ids.size() > 101) throw new IllegalArgumentException("Observation filter exceeds fixture size");
+                observedPigs.clear();
+                ids.forEach(id -> observedPigs.add(UUID.fromString(id.getAsString())));
+            }
             case "command" -> {
                 String text = next.get("text").getAsString();
                 if (text.startsWith("/") || text.length() > 256) throw new IllegalArgumentException("Use a plain bounded command without slash");
@@ -197,6 +223,8 @@ public final class RealClientProbe {
             case "screenshot" -> {
                 String filename = next.get("file").getAsString();
                 if (!filename.matches("[A-Za-z0-9_-]{1,64}\\.png")) throw new IllegalArgumentException("Invalid screenshot filename");
+                active.add("clientAtCapture", state(minecraft));
+                active.add("submittedPigRenderUuidsAtCapture", JSON.toJsonTree(pigsLastFrame));
                 screenshotPending = true;
                 Screenshot.grab(minecraft.gameDirectory, filename, minecraft.getMainRenderTarget(), result -> minecraft.execute(() -> {
                     try {
@@ -301,6 +329,8 @@ public final class RealClientProbe {
         result.addProperty("ticks", ticks);
         result.addProperty("renderedFrames", frames);
         result.addProperty("renderedWorldFrames", worldFrames);
+        result.add("submittedPigRenderUuidsLastFrame", JSON.toJsonTree(pigsLastFrame));
+        result.add("observationFilterUuids", JSON.toJsonTree(observedPigs.stream().sorted().toList()));
         result.addProperty("completedCommands", completed);
         result.addProperty("wallMillis", System.currentTimeMillis());
         result.addProperty("username", minecraft.getUser().getName());
@@ -326,6 +356,7 @@ public final class RealClientProbe {
             Entity vehicle = minecraft.player.getVehicle();
             result.addProperty("vehicle", vehicle == null ? null : vehicle.getStringUUID());
             result.addProperty("vehicleType", vehicle == null ? null : BuiltInRegistries.ENTITY_TYPE.getKey(vehicle.getType()).toString());
+            if (vehicle != null) result.addProperty("vehicleAttachmentY", minecraft.player.getVehicleAttachmentPoint(vehicle).y);
         }
         if (minecraft.level != null) {
             result.addProperty("dimension", minecraft.level.dimension().location().toString());
@@ -338,6 +369,26 @@ public final class RealClientProbe {
                 players.add(entry);
             });
             result.add("players", players);
+            List<String> trackedPigs = new ArrayList<>();
+            double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY, minZ = Double.POSITIVE_INFINITY;
+            double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
+            for (Entity entity : minecraft.level.entitiesForRendering()) {
+                if (entity.getType() == EntityType.PIG && entity.isAlive()
+                        && (observedPigs.isEmpty() || observedPigs.contains(entity.getUUID()))) {
+                    trackedPigs.add(entity.getStringUUID());
+                    var box = entity.getBoundingBox();
+                    minX = Math.min(minX, box.minX); minY = Math.min(minY, box.minY); minZ = Math.min(minZ, box.minZ);
+                    maxX = Math.max(maxX, box.maxX); maxY = Math.max(maxY, box.maxY); maxZ = Math.max(maxZ, box.maxZ);
+                }
+            }
+            trackedPigs.sort(String::compareTo);
+            result.add("trackedLivingPigUuids", JSON.toJsonTree(trackedPigs));
+            if (!trackedPigs.isEmpty()) {
+                JsonObject bounds = new JsonObject();
+                bounds.addProperty("minX", minX); bounds.addProperty("minY", minY); bounds.addProperty("minZ", minZ);
+                bounds.addProperty("maxX", maxX); bounds.addProperty("maxY", maxY); bounds.addProperty("maxZ", maxZ);
+                result.add("trackedPigBounds", bounds);
+            }
         }
         return result;
     }

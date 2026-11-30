@@ -35,6 +35,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityAttachment;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -55,6 +56,8 @@ import net.minecraft.world.level.block.entity.SpawnerBlockEntity;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.scores.PlayerTeam;
+import net.minecraft.world.scores.Team;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.common.util.FakePlayer;
@@ -76,6 +79,7 @@ public final class NetworkFixture {
     private static final String[] NAMES = {"CarryA", "CarryB", "CarryC", "CarryD"};
     private static final Map<String, UUID> FIXTURES = new LinkedHashMap<>();
     private static final List<UUID> STRESS = new ArrayList<>();
+    private static final List<List<UUID>> STRESS_GROUPS = new ArrayList<>();
     private static final Map<String, Integer> LOGINS = new HashMap<>();
     private static final Map<String, Integer> LOGOUTS = new HashMap<>();
     private static final Set<BlockPos> DENY_PICKUP = new HashSet<>();
@@ -223,8 +227,9 @@ public final class NetworkFixture {
         reset(server);
         stage = requested;
         ServerLevel level = server.overworld();
-        clearArena(level);
-        manager.configure(new CarryManager.Rules(requested.equals("stress") ? 100 : 16, 100,
+        if (requested.equals("real-client-stress")) clearArena(level, -32, 32, -32, 32);
+        else clearArena(level);
+        manager.configure(new CarryManager.Rules(requested.equals("stress") || requested.equals("real-client-stress") ? 100 : 16, 100,
                 true, true, true, 4, 8, List.of(),
                 List.of("minecraft:ender_dragon", "minecraft:wither"), 0.08F));
         server.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
@@ -233,13 +238,14 @@ public final class NetworkFixture {
         level.setDefaultSpawnPos(new BlockPos(0, 65, 0), 0);
         boolean blockStage = requested.startsWith("block-") || requested.startsWith("opac-") || requested.equals("ftb-outside") || requested.equals("crouch-clearance");
         for (int i = 0; i < NAMES.length; i++) {
-            if (requested.equals("real-client") && i >= 2) continue;
+            if (requested.startsWith("real-client") && i >= 2) continue;
             ServerPlayer player = actor(server, NAMES[i]);
             player.setGameMode(GameType.SURVIVAL);
             player.setShiftKeyDown(false);
             player.getAttribute(Attributes.SCALE).setBaseValue(
-                    requested.equals("tree") && i == 0 ? 0.5 : requested.equals("tree") && i == 1 ? 1.25 : 1.0);
+                    requested.equals("tree") && (i == 0 || i == 3) ? 0.5 : requested.equals("tree") && i == 1 ? 1.25 : 1.0);
             double x = i == 0 ? 0.5 : blockStage ? 6.5 + i * 2 : i == 3 ? -0.8 : 0.5 + i * 1.3;
+            if (requested.equals("chunk-boundary")) x += 14;
             player.teleportTo(level, x, 65, 0.5, Set.of(), 0, 0);
             player.setDeltaMovement(Vec3.ZERO);
             player.setHealth(player.getMaxHealth());
@@ -260,7 +266,7 @@ public final class NetworkFixture {
             actor(server, "CarryA").teleportTo(level, -3.5, 65, 3.5, Set.of(), 0, 0);
         }
         switch (requested) {
-            case "tree", "logout", "death", "reset", "real-client" -> { }
+            case "tree", "logout", "death", "reset", "real-client", "chunk-boundary" -> { }
             case "entity", "entity-denied" -> {
                 Pig pig = EntityType.PIG.create(level);
                 if (pig == null) throw new IllegalStateException("Could not create vanilla pig");
@@ -362,6 +368,35 @@ public final class NetworkFixture {
                     STRESS.add(pig.getUUID());
                 }
             }
+            case "real-client-stress" -> {
+                // Visible vanilla entities; this only prepares the source mobs.
+                // The real client assembles every edge through normal commands
+                // or glove interaction. No graph edge is injected here.
+                var scoreboard = server.getScoreboard();
+                PlayerTeam team = scoreboard.getPlayerTeam("carry_ci_stress");
+                if (team == null) team = scoreboard.addPlayerTeam("carry_ci_stress");
+                team.setCollisionRule(Team.CollisionRule.NEVER);
+                float[] groupYaw = {180, 90, -90, 0};
+                for (int group = 0; group < groupYaw.length; group++) {
+                    List<UUID> ids = new ArrayList<>();
+                    for (int i = 0; i < 25; i++) {
+                        Pig pig = EntityType.PIG.create(level);
+                        if (pig == null) throw new IllegalStateException("Could not create visible vanilla stress pig");
+                        pig.moveTo(1.8, 65, 0.5, groupYaw[group], 0);
+                        pig.setYBodyRot(groupYaw[group]);
+                        pig.setYHeadRot(groupYaw[group]);
+                        pig.setNoAi(true);
+                        pig.setPersistenceRequired();
+                        pig.addTag("carry-ci");
+                        scoreboard.addPlayerToTeam(pig.getStringUUID(), team);
+                        if (!level.addFreshEntity(pig)) throw new IllegalStateException("Visible stress entity addition rejected");
+                        ids.add(pig.getUUID());
+                        STRESS.add(pig.getUUID());
+                        if (i == 0) FIXTURES.put("stress-root-" + group, pig.getUUID());
+                    }
+                    STRESS_GROUPS.add(List.copyOf(ids));
+                }
+            }
             default -> throw new IllegalArgumentException("Unknown stage " + requested);
         }
     }
@@ -396,6 +431,9 @@ public final class NetworkFixture {
         }
         FIXTURES.clear();
         STRESS.clear();
+        STRESS_GROUPS.clear();
+        PlayerTeam stressTeam = server.getScoreboard().getPlayerTeam("carry_ci_stress");
+        if (stressTeam != null) server.getScoreboard().removePlayerTeam(stressTeam);
         DENY_PICKUP.clear();
         DENY_BREAK.clear();
         DENY_PLACE.clear();
@@ -409,7 +447,11 @@ public final class NetworkFixture {
     }
 
     private static void clearArena(ServerLevel level) {
-        for (int x = -16; x <= 31; x++) for (int z = -8; z <= 8; z++) {
+        clearArena(level, -16, 31, -8, 8);
+    }
+
+    private static void clearArena(ServerLevel level, int minX, int maxX, int minZ, int maxZ) {
+        for (int x = minX; x <= maxX; x++) for (int z = minZ; z <= maxZ; z++) {
             level.setBlock(new BlockPos(x, 64, z), Blocks.SMOOTH_STONE.defaultBlockState(), 2);
             for (int y = 65; y <= 73; y++) level.setBlock(new BlockPos(x, y, z), Blocks.AIR.defaultBlockState(), 2);
         }
@@ -465,6 +507,8 @@ public final class NetworkFixture {
         result.addProperty("shift", entity.isShiftKeyDown());
         result.addProperty("height", entity.getBbHeight());
         result.addProperty("width", entity.getBbWidth());
+        Vec3 vehicleAttachment = entity.getAttachments().get(EntityAttachment.VEHICLE, 0, entity.getYRot());
+        result.add("vehicleAttachment", JSON.toJsonTree(Map.of("x", vehicleAttachment.x, "y", vehicleAttachment.y, "z", vehicleAttachment.z)));
         result.addProperty("alive", entity.isAlive());
         result.addProperty("removed", entity.isRemoved());
         result.addProperty("passenger", entity.isPassenger());
@@ -530,6 +574,16 @@ public final class NetworkFixture {
         }
         result.add("stressEntities", stress);
         result.addProperty("liveStressEntities", liveStress);
+        ServerPlayer rootPlayer = server.getPlayerList().getPlayerByName("CarryA");
+        if (rootPlayer != null) result.add("tree", JSON.toJsonTree(manager.snapshot(rootPlayer)));
+        if (!STRESS_GROUPS.isEmpty()) {
+            result.add("stressGroups", JSON.toJsonTree(STRESS_GROUPS));
+            if (rootPlayer != null) result.addProperty("stressRoot", rootPlayer.getStringUUID());
+            result.add("stressTopology", JSON.toJsonTree(Map.of(
+                    "layout", "four-combs", "rootBranches", 4, "entitiesPerBranch", 25,
+                    "spinePerBranch", 13, "headLeavesPerBranch", 12,
+                    "nestedBranchPoints", 48, "expectedEdges", 100, "expectedNodes", 101)));
+        }
         result.add("metrics", JSON.toJsonTree(manager.metrics()));
         // The same whole-server timing source used by NeoForge's /neoforge tps.
         long[] serverTimes = server.getTickTimesNanos();
@@ -567,11 +621,29 @@ public final class NetworkFixture {
                 "pickup", pickupDenials, "break", breakDenials, "place", placeDenials)));
         result.addProperty("memberNetherTravelAttempts", memberNetherTravelAttempts);
         int seats = 0;
+        int passengerOccurrences = 0;
+        boolean allSeatPassengersAlive = true;
+        Set<UUID> actualSeatRiders = new java.util.TreeSet<>();
+        Set<UUID> actualSeatEntities = new java.util.TreeSet<>();
         for (ServerLevel level : server.getAllLevels()) for (Entity entity : level.getAllEntities()) {
             ResourceLocation type = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
-            if (type.getNamespace().equals("carryeverything") && type.getPath().equals("seat") && !entity.isRemoved()) seats++;
+            if (type.getNamespace().equals("carryeverything") && type.getPath().equals("seat") && !entity.isRemoved()) {
+                seats++;
+                actualSeatEntities.add(entity.getUUID());
+                for (Entity passenger : entity.getPassengers()) {
+                    passengerOccurrences++;
+                    actualSeatRiders.add(passenger.getUUID());
+                    allSeatPassengersAlive &= passenger.isAlive() && !passenger.isRemoved() && passenger.getVehicle() == entity;
+                }
+            }
         }
         result.addProperty("liveSeatEntities", seats);
+        result.addProperty("actualSeatedRiders", actualSeatRiders.size());
+        result.addProperty("seatPassengerOccurrences", passengerOccurrences);
+        result.addProperty("duplicateSeatPassengerOccurrences", passengerOccurrences - actualSeatRiders.size());
+        result.addProperty("allSeatPassengersAlive", allSeatPassengersAlive);
+        result.add("actualSeatRiderUuids", JSON.toJsonTree(actualSeatRiders));
+        result.add("actualSeatEntityUuids", JSON.toJsonTree(actualSeatEntities));
         if (ModList.get().isLoaded("ftbchunks")) {
             JsonObject ftb = new JsonObject();
             JsonObject versions = new JsonObject();
@@ -610,7 +682,10 @@ public final class NetworkFixture {
                 policy.add("claimedDestination", JSON.toJsonTree(OpacAdapter.inspectClaim(player, server.overworld(), FTB_CLAIMED_DESTINATION)));
                 policy.add("portalSource", JSON.toJsonTree(OpacAdapter.inspectClaim(player, server.overworld(), new BlockPos(12, 65, 0))));
                 ServerLevel nether = server.getLevel(Level.NETHER);
-                if (nether != null) policy.add("netherLanding", JSON.toJsonTree(OpacAdapter.inspectClaim(player, nether, new BlockPos(2, 65, 0))));
+                if (nether != null) {
+                    policy.addProperty("netherLandingLoaded", nether.hasChunkAt(new BlockPos(2, 65, 0)));
+                    policy.add("netherLanding", JSON.toJsonTree(OpacAdapter.inspectClaim(player, nether, new BlockPos(2, 65, 0))));
+                }
                 policy.addProperty("sourceHasAuthorizedClaim", ClaimProtection.hasAuthorizedClaim(player, server.overworld(), SOURCE, BlockCarryService.rules().claimModIds()));
                 policy.addProperty("outsideHasAuthorizedClaim", ClaimProtection.hasAuthorizedClaim(player, server.overworld(), FTB_OUTSIDE_SOURCE, BlockCarryService.rules().claimModIds()));
                 policy.addProperty("destinationHasAuthorizedClaim", ClaimProtection.hasAuthorizedClaim(player, server.overworld(), FTB_CLAIMED_DESTINATION, BlockCarryService.rules().claimModIds()));

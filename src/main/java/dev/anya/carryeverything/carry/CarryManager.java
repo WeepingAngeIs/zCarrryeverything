@@ -24,6 +24,7 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityAttachment;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.OwnableEntity;
@@ -262,12 +263,17 @@ public final class CarryManager {
         return CarryResult.ok();
     }
 
-    /** Feet position derives from live bounding boxes, including a size-changing Fae carrier. */
+    /** Feet position derives from live dimensions and the rider's scaled seat attachment. */
     public static Vec3 seatPosition(LivingEntity carrier, LivingEntity rider, SeatSlot slot, Vec3 origin) {
-        double yaw = Math.toRadians(carrier.getYRot());
+        return seatPosition(carrier, rider, slot, origin, carrier.getYRot());
+    }
+
+    /** Also used by portal preflight, which knows the destination carrier yaw in advance. */
+    public static Vec3 seatPosition(LivingEntity carrier, LivingEntity rider, SeatSlot slot, Vec3 origin, float carrierYaw) {
+        double yaw = Math.toRadians(carrierYaw);
         double rightX = Math.cos(yaw), rightZ = Math.sin(yaw);
         double forwardX = -Math.sin(yaw), forwardZ = Math.cos(yaw);
-        return switch (slot) {
+        Vec3 anchor = switch (slot) {
             case HEAD -> origin.add(0, carrier.getBbHeight() + 0.04, 0);
             case LEFT_SHOULDER, RIGHT_SHOULDER -> {
                 double side = (carrier.getBbWidth() + rider.getBbWidth()) * 0.5 + 0.08;
@@ -279,6 +285,12 @@ public final class CarryManager {
                 yield origin.add(forwardX * forward, Math.max(0.08, carrier.getBbHeight() * 0.30 - rider.getBbHeight() * 0.20), forwardZ * forward);
             }
         };
+        // Vanilla's Entity.positionRider subtracts the passenger's VEHICLE
+        // attachment. Doing it here keeps the planned feet/AABB, collision sweep
+        // and actual anchor identical instead of moving only the rendered model.
+        // A hand-held body does not use the sitting model and keeps its feet rule.
+        return slot == SeatSlot.HAND ? anchor : anchor.subtract(
+                rider.getAttachments().get(EntityAttachment.VEHICLE, 0, rider.getYRot()));
     }
 
     private Map<UUID, Vec3> plannedSubtree(LivingEntity root, Vec3 rootPosition) {

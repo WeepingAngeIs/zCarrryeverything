@@ -662,6 +662,10 @@ async function actualOpacClaims () {
 
   await run('actual-opac-each-passenger-needs-source-portal-access', async () => {
     await setup('portal')
+    // No actor is in the Nether yet. Keep the prepared landing chunk loaded so
+    // the public protection API can distinguish ready/unclaimed from unloaded.
+    await rcon.command('execute in minecraft:the_nether run forceload add 0 0')
+    await until(v => v.opac.players.CarryA.netherLanding.ready, 'prepared destination claim query becomes ready')
     await optIn()
     let s = await attach(B, 'CarryA', 'head')
     const owner = s.opac.players.CarryB.portalSource
@@ -679,6 +683,7 @@ async function actualOpacClaims () {
     s = await until(v => !v.actors.CarryB.portalCooldown, 'owner waits outside for normal portal cooldown', 20000)
     await B.move(s.actors.CarryB, { x: 12.5, y: 65, z: 0.5 })
     s = await until(v => v.actors.CarryB.dimension === 'minecraft:the_nether', 'owner solo paired control enters actual portal', 25000)
+    s = await until(v => B.respawns > beforeRespawns.B, 'owner client receives actual Nether dimension packet')
     check('owner portal access works while the unallied player stays in source', B.respawns > beforeRespawns.B && s.actors.CarryA.dimension === 'minecraft:overworld' && A.respawns === beforeRespawns.A)
   })
   report.thirdPartyClaimModsTested = report.tests.every(test => test.status === 'passed')
@@ -731,6 +736,9 @@ async function main () {
     check('small scale carrier holds taller player', s.actors.CarryA.scale === 0.5 && s.actors.CarryB.scale === 1.25 && s.actors.CarryB.carrier === s.actors.CarryA.uuid)
     check('head player holds another player in hands', s.actors.CarryC.carrier === s.actors.CarryB.uuid && s.actors.CarryC.seat === 'HAND')
     check('optional shoulder is an independent branch', s.actors.CarryD.carrier === s.actors.CarryA.uuid && s.actors.CarryD.seat === 'LEFT_SHOULDER')
+    check('head seating uses the taller rider native scaled attachment', Math.abs(s.actors.CarryB.y + s.actors.CarryB.vehicleAttachment.y - s.actors.CarryA.y - s.actors.CarryA.height - 0.04) < 0.01,
+      { rootHeight: s.actors.CarryA.height, riderAttachment: s.actors.CarryB.vehicleAttachment, feetY: s.actors.CarryB.y })
+    check('small shoulder rider native attachment stays above the floor', s.actors.CarryD.scale === 0.5 && Math.abs(s.actors.CarryD.y + s.actors.CarryD.vehicleAttachment.y - s.actors.CarryA.y - s.actors.CarryA.height * 0.63) < 0.01 && s.actors.CarryD.clear)
     const anchored = s.actors.CarryB
     B.turn(137, -12)
     B.send('position_look', { x: anchored.x + 1, y: anchored.y, z: anchored.z, yaw: 137, pitch: -12, onGround: true })
@@ -871,6 +879,36 @@ async function main () {
     check('rejoin preserves identity without duplicated player', s.actors.CarryB.uuid === beforeUuid && Object.keys(s.actors).length === 4)
   })
 
+  await run('leaf-passenger-logout-and-real-rejoin', async () => {
+    let s = await tree('logout')
+    const beforeUuid = s.actors.CarryC.uuid
+    const beforeLogins = s.actors.CarryC.logins
+    const remainingRiders = [s.actors.CarryB.uuid, s.actors.CarryD.uuid].sort()
+    await C.disconnect()
+    s = await until(v => !v.actors.CarryC && v.edgeCount === 2 && v.liveSeatEntities === 2,
+      'leaf logout removes only its own carry seat')
+    check('parent and sibling branch retain original seating', s.actors.CarryB.carrier === s.actors.CarryA.uuid && s.actors.CarryD.carrier === s.actors.CarryA.uuid && JSON.stringify([...s.actualSeatRiderUuids].sort()) === JSON.stringify(remainingRiders))
+    await C.connect()
+    s = await until(v => v.actors.CarryC && v.actors.CarryC.logins > beforeLogins && !v.actors.CarryC.carried && !v.actors.CarryC.passenger && v.actors.CarryC.safeGround,
+      'same leaf passenger rejoins on safe ground')
+    check('leaf rejoin preserves identity and does not recreate stale seats', s.actors.CarryC.uuid === beforeUuid && s.actors.CarryC.alive && s.actors.CarryC.health >= 20 && s.edgeCount === 2 && s.actualSeatedRiders === 2 && Object.keys(s.actors).length === 4)
+  })
+
+  await run('loaded-chunk-boundary-preserves-tree-and-seats', async () => {
+    let s = await tree('chunk-boundary')
+    const seats = JSON.stringify(s.actualSeatEntityUuids)
+    const riders = JSON.stringify(s.actualSeatRiderUuids)
+    const members = ['CarryA', 'CarryB', 'CarryC', 'CarryD']
+    check('fixture begins in the original loaded chunk', members.every(name => Math.floor(s.actors[name].x / 16) === 0))
+    await A.move(s.actors.CarryA, { x: 18.5, y: 65, z: 0.5 })
+    s = await until(v => members.every(name => Math.floor(v.actors[name].x / 16) === 1), 'normal movement carries all four members across x16')
+    check('chunk crossing preserves the exact live seat and rider identities', s.edgeCount === 3 && s.liveSeatEntities === 3 && JSON.stringify(s.actualSeatEntityUuids) === seats && JSON.stringify(s.actualSeatRiderUuids) === riders && s.duplicateSeatPassengerOccurrences === 0)
+    check('members remain clear and healthy across the boundary', members.every(name => s.actors[name].clear && s.actors[name].alive && s.actors[name].health >= 20))
+    await A.move(s.actors.CarryA, { x: 14.5, y: 65, z: 0.5 })
+    s = await until(v => members.every(name => Math.floor(v.actors[name].x / 16) === 0), 'normal movement returns the intact tree across x16')
+    check('return crossing retains the original tree', s.edgeCount === 3 && JSON.stringify(s.actualSeatEntityUuids) === seats && JSON.stringify(s.actualSeatRiderUuids) === riders)
+  })
+
   await run('root-player-logout-and-real-rejoin', async () => {
     await tree('logout')
     await A.disconnect()
@@ -929,6 +967,10 @@ async function main () {
     await A.move(s.actors.CarryA, { x: 12.5, y: 65, z: 0.5 })
     s = await until(v => v.denials.travel === 1 && v.memberNetherTravelAttempts === 2, 'actual second member travel event is vetoed', 25000)
     s = await until(v => v.edgeCount === 0 && v.liveSeatEntities === 0 && ['CarryA', 'CarryB', 'CarryC'].every(n => v.actors[n].dimension === 'minecraft:overworld' && v.actors[n].safeGround && !v.actors[n].passenger), 'partial trip rolls back and grounds all original members')
+    // RCON can observe completed rollback before either TCP connection has
+    // received its final respawn packet. Require both observations explicitly.
+    s = await until(v => A.respawns - beforeRespawns.A >= 2 && B.respawns - beforeRespawns.B >= 2,
+      'both transferred clients receive their outward and return dimension packets')
     check('root actually entered and returned across dimensions', A.respawns - beforeRespawns.A >= 2)
     check('earlier passenger actually entered and returned', B.respawns - beforeRespawns.B >= 2)
     check('vetoed passenger never left source dimension', C.respawns === beforeRespawns.C)
@@ -1080,19 +1122,19 @@ async function main () {
   // Preserve this world and custody journal after every other standalone test.
   // The Python launcher performs an ordinary server stop and a fresh process
   // launch. The resume phase reconnects without calling fixture setup/reset.
-  if (report.tests.every(test => test.status === 'passed')) {
-    await run('held-chest-persisted-before-normal-restart', async () => {
-      await setup('block-chest')
-      const s = await acquireBlock()
-      check('restart checkpoint owns exactly one removed filled chest', s.actors.CarryA.heldBlock && s.source.block === 'minecraft:air' && s.destination.block === 'minecraft:air')
-      const checkpoint = {
-        serverSessionId: s.serverSessionId, playerUuid: s.actors.CarryA.uuid,
-        expectedChest: s.expectedChest, created: new Date().toISOString()
-      }
-      fs.writeFileSync(path.join(evidence, 'restart-checkpoint.json'), JSON.stringify(checkpoint, null, 2))
-      report.restartProof = { completed: false, checkpoint }
-    })
-  }
+  // Ordinary assertion failures remain failures but do not suppress this
+  // independent lifecycle proof while the server and connections are healthy.
+  await run('held-chest-persisted-before-normal-restart', async () => {
+    await setup('block-chest')
+    const s = await acquireBlock()
+    check('restart checkpoint owns exactly one removed filled chest', s.actors.CarryA.heldBlock && s.source.block === 'minecraft:air' && s.destination.block === 'minecraft:air')
+    const checkpoint = {
+      serverSessionId: s.serverSessionId, playerUuid: s.actors.CarryA.uuid,
+      expectedChest: s.expectedChest, created: new Date().toISOString()
+    }
+    fs.writeFileSync(path.join(evidence, 'restart-checkpoint.json'), JSON.stringify(checkpoint, null, 2))
+    report.restartProof = { completed: false, checkpoint }
+  })
 }
 
 ;(async () => {

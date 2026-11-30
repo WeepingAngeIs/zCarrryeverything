@@ -8,7 +8,6 @@ import dev.anya.carryeverything.block.ClaimProtection;
 import dev.anya.carryeverything.carry.CarryGraph;
 import dev.anya.carryeverything.carry.CarryManager;
 import dev.anya.carryeverything.carry.SafeGround;
-import dev.anya.carryeverything.carry.SeatSlot;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -149,18 +148,12 @@ public final class CarryPortals {
             for(CarryGraph.Edge edge:pending.snapshot().edges()){
                 LivingEntity carrier=members.get(edge.carrier()),rider=members.get(edge.rider());
                 if(carrier==null||rider==null||!positions.containsKey(edge.carrier())){fits=false;break;}
-                Vec3 pos=seatPosition(carrier,rider,edge.slot(),positions.get(edge.carrier()),carrier==root?pending.transition().yRot():carrier.getYRot());
+                Vec3 pos=CarryManager.seatPosition(carrier,rider,edge.slot(),positions.get(edge.carrier()),carrier==root?pending.transition().yRot():carrier.getYRot());
                 if(!SafeGround.clear(level,rider,pos)){fits=false;break;}positions.put(edge.rider(),pos);
             }
             if(fits)return positions;
         }
         return null;
-    }
-    private static Vec3 seatPosition(LivingEntity carrier,LivingEntity rider,SeatSlot slot,Vec3 base,float yaw){
-        double angle=Math.toRadians(yaw);double sx=Math.cos(angle),sz=Math.sin(angle),fx=-sz,fz=sx;
-        if(slot==SeatSlot.HEAD)return base.add(0,carrier.getBbHeight()+0.04,0);
-        if(slot==SeatSlot.HAND){double f=(carrier.getBbWidth()+rider.getBbWidth())*0.5+0.20;return base.add(fx*f,Math.max(0.08,carrier.getBbHeight()*0.30-rider.getBbHeight()*0.20),fz*f);}
-        double side=(carrier.getBbWidth()+rider.getBbWidth())*0.5+0.08;if(slot==SeatSlot.LEFT_SHOULDER)side=-side;return base.add(sx*side,carrier.getBbHeight()*0.63,sz*side);
     }
     private static void mark(Entity entity,Origin origin){CompoundTag t=new CompoundTag();t.putString("dimension",origin.level().dimension().location().toString());t.putDouble("x",origin.position().x);t.putDouble("y",origin.position().y);t.putDouble("z",origin.position().z);entity.getPersistentData().put(MARKER,t);}
     public static void recover(Entity entity){

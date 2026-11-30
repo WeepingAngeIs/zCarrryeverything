@@ -8,6 +8,10 @@
 // NeoForge 21.1.268 sources.jar (NetworkRegistry, ConfigurationInitialization,
 // CommonVersionPayload, CommonRegisterPayload, DinnerboneProtocolUtils):
 // https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.268/neoforge-21.1.268-sources.jar
+// Architectury 13.0.11 NetworkAggregator.BufCustomPacketPayload wraps each FTB
+// packet in ByteBufCodecs.BYTE_ARRAY (VarInt byte length, then the packet bytes):
+// https://maven.architectury.dev/dev/architectury/architectury-neoforge/13.0.11/architectury-neoforge-13.0.11-sources.jar
+// Source archive SHA-256: 7ba695d67d8464139b4e15dad353cede171d62beb85a2d970eb73e53093d835a
 // FTB Chunks packet codecs at 1d40219adef434233f976bc9f71f53d549aad9eb:
 // https://github.com/FTBTeam/FTB-Chunks/tree/1d40219adef434233f976bc9f71f53d549aad9eb/common/src/main/java/dev/ftb/mods/ftbchunks/net
 // ChunkSyncInfo uses fixed-width ints, not VarInts:
@@ -62,6 +66,14 @@ class Reader {
     const count = this.varInt()
     if (count < 0 || count > maximum) throw new Error('Custom payload collection exceeds its bound')
     return count
+  }
+
+  byteArray (maximum) {
+    const length = this.count(maximum)
+    this.need(length)
+    const value = this.data.subarray(this.offset, this.offset + length)
+    this.offset += length
+    return value
   }
 
   int () {
@@ -171,7 +183,13 @@ function dinnerboneChannels (data) {
 }
 
 function decodeFtb (channel, data) {
-  const reader = new Reader(data)
+  // The NeoForge payload is Architectury's length-prefixed byte array. Its
+  // inner bytes use the FTB codec. Require both lengths to match exactly;
+  // accepting raw FTB bytes or silently ignoring a suffix would hide defects.
+  const envelope = new Reader(data)
+  const packet = envelope.byteArray(1048576)
+  envelope.done()
+  const reader = new Reader(packet)
   let value
   switch (channel) {
     case 'ftbchunks:send_general_data_packet':
@@ -229,12 +247,12 @@ function installFtbProtocol (client, { log, onError }) {
     failed: null
   }
 
-  function guard (operation) {
+  function guard (operation, channel) {
     if (state.failed) return
     try { operation() } catch (cause) {
-      const error = new Error('Optional FTB protocol failed: ' + cause.message, { cause })
+      const error = new Error('Optional FTB protocol failed' + (channel ? ' (' + channel + ')' : '') + ': ' + cause.message, { cause })
       state.failed = error.message
-      log('ftb-protocol-error', { message: error.message })
+      log('ftb-protocol-error', { channel: channel || null, message: error.message })
       onError(error)
     }
   }
@@ -261,7 +279,7 @@ function installFtbProtocol (client, { log, onError }) {
     if (!serverChannels.has('c:version') || !serverChannels.has('c:register')) throw new Error('Server did not advertise the common registration protocol')
     send('minecraft:register', Buffer.from('c:version\0c:register\0', 'utf8'))
     state.handshake.commonAdvertised = true
-  }))
+  }, 'configuration ping'))
 
   client.prependListener('custom_payload', payload => guard(() => {
     const { channel, data } = payload
@@ -328,7 +346,7 @@ function installFtbProtocol (client, { log, onError }) {
       case 'ftbchunks:player_death_packet': state.lastDeath = value; break
     }
     log('ftb-payload', { channel, bytes: data.length, value })
-  }))
+  }, payload.channel))
 
   return state
 }

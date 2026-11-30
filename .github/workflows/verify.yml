@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: carry-verification-${{ github.ref }}
   cancel-in-progress: true
@@ -108,15 +109,13 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: carryeverything-rendered-clients-${{ github.run_id }}
+          name: carryeverything-visual-evidence-${{ github.run_id }}
           if-no-files-found: warn
           path: |
             build/client-evidence/
             build/client-probe-server/logs/
             build/client-probe-a/logs/
             build/client-probe-b/logs/
-            build/client-probe-a/screenshots/
-            build/client-probe-b/screenshots/
   compatibility:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -161,3 +160,44 @@ jobs:
             build/gametest-server/logs/
             build/reports/
             build/network-evidence/
+  evidence_batch:
+    needs: [verify, rendered_clients, compatibility]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Collect this run's original reports and captures
+        uses: actions/download-artifact@v4
+        with:
+          pattern: carryeverything-*
+          path: build/evidence-batch/current
+      - name: Reuse original headless 100-entity evidence
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46515225082
+          name: carryeverything-evidence-46515225082
+          path: build/evidence-batch/prior/headless-46515225082
+      - name: Reuse original head-seat screenshot evidence
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46515225082
+          name: carryeverything-rendered-clients-46515225082
+          path: build/evidence-batch/prior/visual-46515225082
+      - name: Index exact evidence and verify matching binaries
+        env:
+          VERIFY_RESULT: ${{ needs.verify.result }}
+          VISUAL_RESULT: ${{ needs.rendered_clients.result }}
+          COMPATIBILITY_RESULT: ${{ needs.compatibility.result }}
+        run: python3 ci/consolidate_evidence.py
+      - name: One consolidated evidence batch
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: carryeverything-evidence-batch-${{ github.run_id }}
+          if-no-files-found: error
+          path: build/evidence-batch/

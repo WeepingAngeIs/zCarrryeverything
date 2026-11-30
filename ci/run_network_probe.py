@@ -119,9 +119,10 @@ def main() -> int:
     profile = (["-PftbTest"] if os.environ.get("CARRY_TEST_FTB") == "true" else
                ["-PopacTest"] if os.environ.get("CARRY_TEST_OPAC") == "true" else [])
     phases = ["suite"] if profile else ["suite", "restart-resume"]
+    overall_exit_code = 0
     for phase in phases:
         if phase == "restart-resume" and not checkpoint.exists():
-            raise RuntimeError("Passing standalone suite did not leave its required restart checkpoint")
+            raise RuntimeError("Standalone suite did not leave a valid restart checkpoint")
         env["CARRY_TEST_PHASE"] = phase
         log_name = "dedicated-server.log" if phase == "suite" else "dedicated-server-restart.log"
         with (EVIDENCE / log_name).open("w", encoding="utf-8") as output:
@@ -140,11 +141,18 @@ def main() -> int:
             finally:
                 record["shutdown"] = stop_server(process)
                 (EVIDENCE / "server-lifecycle.json").write_text(json.dumps(lifecycle, indent=2), encoding="utf-8")
-            if probe.returncode != 0:
-                return probe.returncode
             if not record["shutdown"]["graceful"]:
                 raise RuntimeError("The server did not exit normally; restart persistence evidence is invalid")
-    return 0
+            if probe.returncode != 0:
+                overall_exit_code = probe.returncode
+                prior_report = json.loads((EVIDENCE / "report.json").read_text())
+                can_resume = (phase == "suite" and not profile and checkpoint.exists()
+                              and not prior_report.get("fatalError"))
+                if not can_resume:
+                    return overall_exit_code
+                # Keep every earlier assertion failure in report.json. Resume
+                # only this independent custody proof across the real restart.
+    return overall_exit_code
 
 
 if __name__ == "__main__":

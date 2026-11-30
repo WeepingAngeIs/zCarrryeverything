@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -20,6 +21,7 @@ import subprocess
 import sys
 import time
 import traceback
+import zipfile
 from typing import Callable, Any
 
 
@@ -180,14 +182,16 @@ class Client:
 
     def screenshot(self, label: str) -> dict:
         filename = self.name + "-" + label + ".png"
-        self.command("screenshot", file=filename)
+        response = self.command("screenshot", file=filename)
         source = self.directory / "screenshots" / filename
         eventually(lambda: source.exists() and source.stat().st_size > 1000, "Screenshot was not written")
         destination = EVIDENCE / "screenshots" / filename
         destination.parent.mkdir(exist_ok=True)
         shutil.copy2(source, destination)
         return {"file": str(destination.relative_to(EVIDENCE)), "bytes": destination.stat().st_size,
-                "sha256": hashlib.sha256(destination.read_bytes()).hexdigest()}
+                "sha256": hashlib.sha256(destination.read_bytes()).hexdigest(), "originalCapture": True,
+                "clientAtCapture": response["command"].get("clientAtCapture", response["state"]),
+                "submittedPigRenderUuidsAtCapture": response["command"].get("submittedPigRenderUuidsAtCapture", [])}
 
     def shutdown(self) -> dict:
         result = {"normalQuit": False}
@@ -257,6 +261,44 @@ def check(report: dict, name: str, **observed: Any) -> None:
     save(EVIDENCE / "report.json", report)
 
 
+def record_packaged_jar() -> dict:
+    jars = [path for path in (BUILD / "libs").glob("carryeverything-*.jar") if not path.name.endswith("-sources.jar")]
+    require(len(jars) == 1, "Expected exactly one packaged player JAR from this build")
+    jar = jars[0]
+    compared = 0
+    with zipfile.ZipFile(jar) as archive:
+        for entry in archive.infolist():
+            if entry.is_dir() or entry.filename == "META-INF/MANIFEST.MF":
+                continue
+            output = BUILD / ("classes/java/main" if entry.filename.endswith(".class") else "resources/main") / entry.filename
+            require(output.is_file() and output.read_bytes() == archive.read(entry),
+                    "Packaged JAR differs from the main development output actually launched: " + entry.filename)
+            compared += 1
+    require(compared > 0, "No main files were matched against the packaged JAR")
+    result = {"file": jar.name, "bytes": jar.stat().st_size, "sha256": hashlib.sha256(jar.read_bytes()).hexdigest(),
+              "matchedMainOutputFiles": compared,
+              "launchMode": "ModDev development classes/resources from this same build; byte-matched against packaged JAR"}
+    save(EVIDENCE / "packaged-jar.json", result)
+    return result
+
+
+def capture(report: dict, rcon: Rcon, client: Client, scenario: str, label: str,
+            topology: str | None = None) -> dict:
+    before = rcon.fixture()
+    shot = client.screenshot(label)
+    after = rcon.fixture()
+    shot.update(scenario=scenario, commit=report["commit"], runId=report["runId"], packagedJar=report["packagedJar"],
+                scope="Actual rendered NeoForge client in the isolated fixture world",
+                serverBeforeCapture=before, serverAfterCapture=after,
+                topology=topology, connectedPlayers=len(after["actors"]))
+    shot["renderCountMeaning"] = "Unique vanilla pigs submitted to the living-entity renderer in the captured frame; occlusion can hide parts of bodies"
+    sidecar = EVIDENCE / Path(shot["file"]).with_suffix(".metadata.json")
+    save(sidecar, shot)
+    report["screenshots"].append(shot)
+    save(EVIDENCE / "report.json", report)
+    return shot
+
+
 def snapshot_when(rcon: Rcon, predicate: Callable[[dict], bool], description: str, seconds: int = 30) -> dict:
     def observe() -> dict | None:
         snapshot = rcon.fixture()
@@ -308,7 +350,7 @@ def run_suite(rcon: Rcon, a: Client, b: Client, report: dict) -> None:
     require(mounted["actors"]["CarryB"]["carrier"] == mounted["actors"]["CarryA"]["uuid"], "Wrong logical carrier")
     check(report, "ordinary-game-mode-glove-attachment", server=mounted, client=b.state())
     a.command("camera", mode="THIRD_PERSON_BACK")
-    report["screenshots"].append(a.screenshot("head-carry"))
+    capture(report, rcon, a, "two-real-players-head-carry", "head-carry", "One carrier and one seated player")
     anchored = rcon.fixture()["actors"]["CarryB"]
     b.command("walk", forward=True, yaw=0, pitch=0, ticks=20)
     after = rcon.fixture()["actors"]["CarryB"]
@@ -376,7 +418,7 @@ def run_suite(rcon: Rcon, a: Client, b: Client, report: dict) -> None:
                             "Native inventory click sequence did not swap slots")
     require(swapped["actors"]["CarryB"]["inventory"][2]["count"] == 5
             and swapped["actors"]["CarryB"]["inventory"][3]["count"] == 3, "Inventory swap changed item counts")
-    report["screenshots"].append(b.screenshot("seated-inventory"))
+    capture(report, rcon, b, "seated-player-inventory", "seated-inventory", "One carrier and one seated player")
     b.command("inventory_close")
     check(report, "seated-native-inventory-with-exact-counts", player=swapped["actors"]["CarryB"])
 
@@ -406,10 +448,150 @@ def run_suite(rcon: Rcon, a: Client, b: Client, report: dict) -> None:
     b.command("wait", ticks=5)
     require(b.state().get("vehicle") is None, "Native dismount left a client seat")
     check(report, "native-sneak-self-dismount", server=dismounted, client=b.state())
-    report["screenshots"].append(a.screenshot("after-dismount"))
+    capture(report, rcon, a, "native-sneak-dismount", "after-dismount", "No carry edges remain")
     report["finalServer"] = rcon.fixture()
     for client in (a, b):
         report["clients"][client.name]["finalState"] = client.state()
+
+
+def stress_topology(snapshot: dict, expected_pigs: set[str]) -> dict:
+    """Compare the graph with independently enumerated live seat passengers."""
+    require(snapshot["edgeCount"] == 100 and snapshot["liveStressEntities"] == 100,
+            "The visual stress scene is not 100 live carried entities")
+    require(snapshot["liveSeatEntities"] == 100 and snapshot["actualSeatedRiders"] == 100
+            and snapshot["seatPassengerOccurrences"] == 100 and snapshot["duplicateSeatPassengerOccurrences"] == 0
+            and snapshot["allSeatPassengersAlive"], "Independent seat/passenger enumeration does not confirm 100 unique living riders")
+    actual = snapshot["actualSeatRiderUuids"]
+    require(len(actual) == len(set(actual)) == 100 and set(actual) == expected_pigs,
+            "The actual seat membership differs from the 100 spawned vanilla pigs")
+    tree = snapshot["tree"]
+    root = snapshot["actors"]["CarryA"]["uuid"]
+    require(tree["rootId"] == root and len(tree["nodes"]) == 101 and len(set(tree["nodes"])) == 101
+            and set(tree["nodes"]) == expected_pigs | {root}, "The visual tree does not have exactly one player root plus 100 pig nodes")
+    require(len(tree["edges"]) == 100 and {edge["rider"] for edge in tree["edges"]} == expected_pigs,
+            "The graph disagrees with independent actual rider membership")
+    children: dict[str, list[str]] = {}
+    slots: dict[str, int] = {}
+    for edge in tree["edges"]:
+        children.setdefault(edge["carrier"], []).append(edge["rider"])
+        slots[edge["slot"]] = slots.get(edge["slot"], 0) + 1
+    require(len(children.get(root, [])) == 4, "The scene is a column instead of four simultaneous root branches")
+    branching = sum(len(riders) > 1 for riders in children.values())
+    require(branching == 49, "The scene does not contain the expected 48 nested comb branch points plus root")
+    depths = {root: 0}
+    pending = [root]
+    while pending:
+        parent = pending.pop()
+        for child in children.get(parent, []):
+            require(child not in depths, "Observed topology contains duplicate membership or a cycle")
+            depths[child] = depths[parent] + 1
+            pending.append(child)
+    require(len(depths) == 101 and max(depths.values()) == 13, "Unexpected comb reachability or depth")
+    return {"layout": "four outward comb arms", "root": "one real connected player",
+            "carriedVanillaPigs": 100, "totalTreeNodes": 101, "edges": 100,
+            "rootBranches": 4, "nestedBranchPoints": 48, "maximumDepth": 13,
+            "slots": slots, "perArm": "13 pigs along hand links, with 12 separate head riders",
+            "sourceNoAi": True, "connectedPlayers": len(snapshot["actors"]), "is100PlayerTest": False,
+            "independentUniqueSeatRiders": len(set(actual)), "independentSeatEntities": snapshot["liveSeatEntities"]}
+
+
+def camera_at(rcon: Rcon, client: Client, x: float, y: float, z: float, target: tuple[float, float, float]) -> None:
+    # The observer alone uses ordinary spectator/teleport commands. The carrying
+    # player's body and its tree are never moved by fixture camera setup.
+    rcon.command(f"tp {client.name} {x:.5f} {y:.5f} {z:.5f}")
+    client.command("wait", ticks=8)
+    state = client.state()
+    dx, dy, dz = target[0] - state["x"], target[1] - (state["y"] + 1.62), target[2] - state["z"]
+    yaw = math.degrees(math.atan2(dz, dx)) - 90
+    pitch = -math.degrees(math.atan2(dy, math.hypot(dx, dz)))
+    client.command("look", yaw=yaw, pitch=pitch, ticks=8)
+
+
+def run_visual_stress(rcon: Rcon, a: Client, b: Client, report: dict) -> None:
+    trace("stage", name="100-live-entities-not-100-players-branch-assembly")
+    prepared = rcon.fixture("setup real-client-stress")["snapshot"]
+    groups = prepared["stressGroups"]
+    require(len(groups) == 4 and all(len(group) == 25 for group in groups), "Visible stress fixture must provide four groups of 25")
+    expected = {uuid for group in groups for uuid in group}
+    require(len(expected) == 100 and prepared["liveStressEntities"] == 100, "Visible fixture did not spawn exactly 100 distinct live pigs")
+    rcon.command("op CarryA")
+    rcon.command("op CarryB")
+    for client in (a, b):
+        client.command("observe_entities", uuids=sorted(expected))
+    a.command("command", text="carry shoulders on")
+    a.command("select", slot=0)
+
+    # Build bottom-up so each unseated subtree root remains within the production
+    # three-block mob pickup distance. This never injects a carry graph directly.
+    assembled_edges = 0
+    for group_number, group in enumerate(groups):
+        for index in range(11, -1, -1):
+            for rider, slot in ((group[13 + index], "head"), (group[index + 1], "hand")):
+                a.command("command", text=f"carry seatmob {group[index]} {rider} {slot}", ticks=1)
+                assembled_edges += 1
+        snapshot_when(rcon, lambda s: s["edgeCount"] == assembled_edges,
+                      f"Production seatmob commands did not assemble arm {group_number + 1}")
+        trace("stage", name="visible-arm-assembled", arm=group_number + 1, edges=assembled_edges)
+
+    for group, slot in zip(groups, ("head", "left", "right", "hand")):
+        a.command("command", text="carry seat " + slot)
+        a.command("interact", target=group[0])
+        assembled_edges += 1
+        snapshot_when(rcon, lambda s: s["edgeCount"] == assembled_edges,
+                      "Ordinary glove interaction did not collect the " + slot + " arm")
+    a.command("look", yaw=0, pitch=0, ticks=10)
+    full = rcon.fixture()
+    topology = stress_topology(full, expected)
+    check(report, "100-live-entity-branch-independent-count", topology=topology, server=full)
+
+    # Keep a short, explicit live sample while both real clients stay connected.
+    rcon.fixture("metrics-reset")
+    b.command("wait", ticks=120)
+    profiled = rcon.fixture()
+    stress_topology(profiled, expected)
+    check(report, "100-live-entity-rendered-profile", carryService=profiled["metrics"],
+          wholeServer=profiled.get("serverMetrics"), sampleClientTicks=120, connectedPlayers=2,
+          note="100 live vanilla entities; no AI pathfinding, not 100 player connections")
+
+    b.command("command", text="gamemode spectator")
+    b.command("camera", mode="FIRST_PERSON")
+    observer = eventually(lambda: b.state() if set(b.state().get("trackedLivingPigUuids", [])) == expected else None,
+                          "Actual observer client does not track all 100 fixture pigs")
+    bounds = observer["trackedPigBounds"]
+    center = tuple((bounds["min" + axis] + bounds["max" + axis]) * 0.5 for axis in ("X", "Y", "Z"))
+    span = max(bounds["maxX"] - bounds["minX"], bounds["maxZ"] - bounds["minZ"], 12)
+    camera_at(rcon, b, center[0] + span * 0.72, bounds["maxY"] + span * 0.55,
+              center[2] + span * 0.88, center)
+    eventually(lambda: expected.issubset(set(b.state().get("submittedPigRenderUuidsLastFrame", []))),
+               "The wide camera did not submit all 100 pig entities to the actual renderer")
+    topology_text = "Four outward comb arms; four root slots and 48 nested branch points; 100 pig riders plus one player root"
+    wide = capture(report, rcon, b, "100-live-entities-four-branch-combs-wide",
+                   "100-entities-not-100-players-wide-branches", topology_text)
+    stress_topology(wide["serverBeforeCapture"], expected)
+    stress_topology(wide["serverAfterCapture"], expected)
+    require(expected.issubset(set(wide["submittedPigRenderUuidsAtCapture"])),
+            "The original wide screenshot frame did not submit every fixture pig")
+
+    root = full["actors"]["CarryA"]
+    camera_at(rcon, b, root["x"] + 5.5, root["y"] + 2.0, root["z"] + 7.5,
+              (root["x"], root["y"] + 1.35, root["z"]))
+    close = capture(report, rcon, b, "100-live-entities-root-head-shoulders-and-hand-close",
+                    "100-entities-not-100-players-close-seats", topology_text)
+    stress_topology(close["serverBeforeCapture"], expected)
+    stress_topology(close["serverAfterCapture"], expected)
+    check(report, "100-live-entity-original-visual-evidence", topology=topology,
+          wideFile=wide["file"], wideSha256=wide["sha256"], closeFile=close["file"], closeSha256=close["sha256"],
+          wideSubmittedPigCount=len(set(wide["submittedPigRenderUuidsAtCapture"])),
+          closeSubmittedPigCount=len(set(close["submittedPigRenderUuidsAtCapture"])))
+
+    a.command("command", text="carry drop all")
+    dropped = snapshot_when(rcon, lambda s: s["edgeCount"] == 0 and s["actualSeatedRiders"] == 0
+                            and s["liveSeatEntities"] == 0, "The actual carrier's drop-all did not release the 100-entity tree")
+    require(dropped["liveStressEntities"] == 100 and set(dropped["stressEntities"]) == expected,
+            "Dropping the visual tree lost or replaced a living fixture entity")
+    check(report, "100-live-entity-ordinary-drop-without-loss", server=dropped)
+    report["visualStressTopology"] = topology
+    report["headlessStressComparison"] = "The separate prior protocol stress fixture is an all-HEAD column; these original screenshots show a distinct four-arm branching fixture"
 
 
 def main() -> int:
@@ -444,8 +626,10 @@ def main() -> int:
         trace("stage", name="prepare-native-launch-scripts")
         with (EVIDENCE / "prepare.log").open("w", encoding="utf-8") as output:
             subprocess.run([str(ROOT / "gradlew"), "--no-daemon", *profile_arguments,
-                            "createClientProbeServerLaunchScript", "createClientProbeALaunchScript", "createClientProbeBLaunchScript"],
+                            "jar", "createClientProbeServerLaunchScript", "createClientProbeALaunchScript", "createClientProbeBLaunchScript"],
                            cwd=ROOT, env=environment, stdout=output, stderr=subprocess.STDOUT, timeout=720, check=True)
+        report["packagedJar"] = record_packaged_jar()
+        save(EVIDENCE / "report.json", report)
         server_log = (EVIDENCE / "dedicated-server.log").open("w", encoding="utf-8")
         server = subprocess.Popen(["bash", str(BUILD / "moddev" / "runClientProbeServer.sh")],
                                   cwd=ROOT, env=environment, stdout=server_log, stderr=subprocess.STDOUT, start_new_session=True)
@@ -454,6 +638,7 @@ def main() -> int:
         clients.append(Client("CarryA", "a", environment))
         clients.append(Client("CarryB", "b", environment))
         run_suite(rcon, clients[0], clients[1], report)
+        run_visual_stress(rcon, clients[0], clients[1], report)
         report["status"] = "passed"
     except Exception as error:
         report["status"] = "failed"

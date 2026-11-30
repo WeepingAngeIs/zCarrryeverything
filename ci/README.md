@@ -32,13 +32,20 @@ earlier members have actually changed dimensions. Received dimension packets and
 final server snapshots prove partial transfer, rollback and safe grounding. A
 low top-slab ceiling test uses normal crouch input and a hand passenger hitting
 a wall to check that clearance correction preserves the crouching pose.
+Root, middle and leaf logout/rejoin cases check the distinct affected branches.
+A normal movement roundtrip crosses the loaded x16 chunk boundary and compares
+the exact rider and seat UUID sets. This does not claim an unloaded-chunk test.
 
-After the standalone scenarios pass, the probe acquires a filled chest and
+After the standalone scenarios, if the server and connections remain healthy,
+the probe acquires a filled chest and
 saves its expected contents and owner UUID. The launcher issues a normal RCON
 `stop`, requires a clean server-process exit, then launches the same world again.
 The same TCP identities rejoin and place the journaled chest without fixture
 reset. `server-lifecycle.json`, two server logs, changed boot identifiers, and
 the exact before/after payload comparison record the real restart boundary.
+An earlier ordinary assertion failure remains a failed overall run but does
+not suppress this independent restart check. A broken connection, failed
+checkpoint, or abnormal process exit prevents a persistence success claim.
 
 These protocol clients do **not** render a screen or run NeoForge client mods.
 They cannot prove animations, camera behavior, UI appearance or exact Fae/Origins
@@ -58,6 +65,17 @@ NeoForge's TPS command). The whole-server baseline uses the same four players
 and 102 idle fixture mobs before attachment; the carrying sample follows 200
 ticks with 100 carried entities. These runner-specific measurements are not a
 claim of 100-player performance or a general server capacity guarantee.
+
+The rendered-client `real-client-stress` fixture prepares 100 visible vanilla
+pigs for a separate screenshot run. It provides four groups of 25: each group
+has a 13-pig hand spine and 12 head leaves. Actual commands assemble 96 internal
+edges, and the real carrier's glove interactions add the head, left shoulder,
+right shoulder and hand roots. The resulting shape has four outward comb
+branches, 48 nested branch points and 101 total nodes including the player.
+Every snapshot reports the actual graph separately from independently enumerated
+live seat entities, unique passengers and duplicate passenger occurrences.
+Fixture preparation alone is not evidence that this assembly or a screenshot
+succeeded; the rendered-client report must contain those observations.
 
 ## Optional real-provider profiles
 
