@@ -249,6 +249,13 @@ jobs:
           run-id: 46520685887
           name: carryeverything-verified-jar-46520685887
           path: build/evidence-batch/prior/binary-46520685887
+      - name: Preserve the house captures that exposed the stale loaded view
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46532127374
+          name: carryeverything-house-visual-evidence-46532127374
+          path: build/evidence-batch/prior/house-46532127374
       - name: Index exact evidence and verify matching binaries
         env:
           VERIFY_RESULT: ${{ needs.verify.result }}

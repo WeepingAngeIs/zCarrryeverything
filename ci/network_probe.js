@@ -1127,7 +1127,9 @@ async function main () {
     await ticks(120)
     s = await state()
     const serverBaseline = s.serverMetrics
-    check('whole-server baseline is sampled with the same idle mob population', serverBaseline.sampleTicks > 0 && s.edgeCount === 0, { serverBaseline })
+    const serverPhaseBaseline = s.serverPhaseMetrics
+    check('vanilla timing-ring baseline is sampled with the same idle mob population', serverBaseline.sampleTicks > 0 && s.edgeCount === 0, { serverBaseline })
+    check('inclusive server phase timing has actual idle samples', serverPhaseBaseline.sampleTicks > 0 && serverPhaseBaseline.totalObservedTicks > 0 && serverPhaseBaseline.lastCompletedServerTick >= 0, { serverPhaseBaseline })
     for (let i = 99; i >= 0; i--) {
       A.command('carry seatmob ' + ids[i] + ' ' + ids[i + 1] + ' head')
       await ticks(2)
@@ -1151,8 +1153,14 @@ async function main () {
     s = await state()
     check('live carry ticking measured over sustained interval', s.metrics.measuredTicks >= 150 && s.metrics.activeEdges === 100, { metrics: s.metrics })
     check('mean carry work stays below one 20 TPS tick budget', s.metrics.meanTickMicros < 50000, { metrics: s.metrics })
-    check('whole-server timings are observed during sustained 100-entity carry', s.serverMetrics.sampleTicks > 0, { serverMetrics: s.serverMetrics })
-    report.liveEntityStress = { carried: 100, totalFixtureMobs: 102, realPlayerConnections: 4, metrics: s.metrics, wholeServerBaseline: serverBaseline, wholeServerCarrying: s.serverMetrics }
+    check('vanilla timing ring is observed during sustained 100-entity carry', s.serverMetrics.sampleTicks > 0, { serverMetrics: s.serverMetrics })
+    check('inclusive server phase timing advances during actual 100-entity carry', s.serverPhaseMetrics.sampleTicks > 0
+      && s.serverPhaseMetrics.totalObservedTicks > serverPhaseBaseline.totalObservedTicks
+      && s.serverPhaseMetrics.lastCompletedServerTick > serverPhaseBaseline.lastCompletedServerTick,
+      { before: serverPhaseBaseline, after: s.serverPhaseMetrics })
+    report.liveEntityStress = { carried: 100, totalFixtureMobs: 102, realPlayerConnections: 4, metrics: s.metrics,
+      wholeServerBaseline: serverBaseline, wholeServerCarrying: s.serverMetrics,
+      serverPhaseBaseline, serverPhaseCarrying: s.serverPhaseMetrics }
     await setup('reset')
     s = await until(v => v.edgeCount === 0 && v.liveSeatEntities === 0, 'stress cleanup removes every carry seat')
     check('stress cleanup preserves the four connected players', Object.keys(s.actors).length === 4)

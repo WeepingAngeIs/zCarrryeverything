@@ -108,9 +108,13 @@ named batch artifact below. The metadata records:
 
 The observer uses a documented wider view distance for framing the whole tree.
 Its visual profile is separate from the earlier headless timing sample. The
-profile reports carry work and whole-server rolling tick timings independently;
-no small timing difference is presented as a performance improvement without a
-controlled measurement.
+profile reports carry work and Minecraft's built-in rolling timing ring
+independently. That ring excludes NeoForge's later server Post handlers, where
+the carry services run; historical `wholeServer*` labels overstate its scope.
+Read the [timing and visual-review addendum](profiling-scope.md). No small timing
+difference is presented as a performance improvement without a controlled
+measurement, and a passing numeric suite does not supersede an observed visual
+defect.
 
 After the jobs finish, `carryeverything-evidence-batch-<run>` consolidates the
 current reports/JAR/captures and the reused original headless/visual artifacts.

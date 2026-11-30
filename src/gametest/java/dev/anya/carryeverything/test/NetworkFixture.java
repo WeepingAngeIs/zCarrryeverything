@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.WeakHashMap;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
@@ -66,6 +67,8 @@ import net.neoforged.neoforge.event.entity.EntityTravelToDimensionEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.fml.ModList;
 
 /**
@@ -98,8 +101,60 @@ public final class NetworkFixture {
     private static boolean denySecondTravel;
     private static int memberNetherTravelAttempts;
     private static int travelDenials, entityDenials, pickupDenials, breakDenials, placeDenials;
+    private static final Map<MinecraftServer, ServerPhaseTiming> SERVER_PHASE_TIMINGS = new WeakHashMap<>();
+
+    private static final class ServerPhaseTiming {
+        final long[] nanos = new long[100];
+        long startedNanos;
+        long observedTicks;
+        int startedTick = -1;
+        int lastCompletedTick = -1;
+    }
 
     private NetworkFixture() {}
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void serverPhaseStart(ServerTickEvent.Pre event) {
+        ServerPhaseTiming timing = SERVER_PHASE_TIMINGS.computeIfAbsent(event.getServer(), ignored -> new ServerPhaseTiming());
+        timing.startedTick = event.getServer().getTickCount();
+        timing.startedNanos = System.nanoTime();
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void serverPhaseEnd(ServerTickEvent.Post event) {
+        ServerPhaseTiming timing = SERVER_PHASE_TIMINGS.get(event.getServer());
+        if (timing == null || timing.startedNanos == 0 || timing.startedTick != event.getServer().getTickCount()) return;
+        timing.nanos[(int) (timing.observedTicks % timing.nanos.length)] = System.nanoTime() - timing.startedNanos;
+        timing.observedTicks++;
+        timing.lastCompletedTick = timing.startedTick;
+        timing.startedNanos = 0;
+    }
+
+    @SubscribeEvent
+    public static void serverPhaseStopped(ServerStoppedEvent event) {
+        SERVER_PHASE_TIMINGS.remove(event.getServer());
+    }
+
+    private static JsonObject serverPhaseMetrics(MinecraftServer server) {
+        ServerPhaseTiming timing = SERVER_PHASE_TIMINGS.get(server);
+        long sum = 0, maximum = 0;
+        int samples = 0;
+        if (timing != null) for (long nanos : timing.nanos) if (nanos > 0) {
+            sum += nanos;
+            maximum = Math.max(maximum, nanos);
+            samples++;
+        }
+        JsonObject result = new JsonObject();
+        result.addProperty("scope", "ServerTickEvent.Pre HIGHEST through Post LOWEST; includes vanilla tick body and NORMAL Post handlers; excludes earlier Pre work, later same-priority Post handlers, and work outside these events");
+        result.addProperty("includesNormalNeoForgeServerTickPost", true);
+        result.addProperty("ringCapacity", 100);
+        result.addProperty("sampleTicks", samples);
+        result.addProperty("totalObservedTicks", timing == null ? 0 : timing.observedTicks);
+        result.addProperty("lastCompletedServerTick", timing == null ? -1 : timing.lastCompletedTick);
+        result.addProperty("meanTickMicros", samples == 0 ? 0 : sum / (1000.0 * samples));
+        result.addProperty("maxTickMicros", maximum / 1000.0);
+        return result;
+    }
 
     @SubscribeEvent
     public static void commands(RegisterCommandsEvent event) {
@@ -585,7 +640,9 @@ public final class NetworkFixture {
                     "nestedBranchPoints", 48, "expectedEdges", 100, "expectedNodes", 101)));
         }
         result.add("metrics", JSON.toJsonTree(manager.metrics()));
-        // The same whole-server timing source used by NeoForge's /neoforge tps.
+        // Legacy report key retained for comparability. This is the vanilla
+        // timing ring used by /neoforge tps, recorded BEFORE ServerTickEvent.Post.
+        // Carry Everything's Post handlers are therefore outside this sample.
         long[] serverTimes = server.getTickTimesNanos();
         long totalServerNanos = 0, maxServerNanos = 0;
         int measuredServerTicks = 0;
@@ -595,10 +652,13 @@ public final class NetworkFixture {
             measuredServerTicks++;
         }
         JsonObject serverMetrics = new JsonObject();
+        serverMetrics.addProperty("scope", "Vanilla tickServer ring before NeoForge ServerTickEvent.Post; excludes Carry Everything post-tick services");
+        serverMetrics.addProperty("includesNeoForgeServerTickPost", false);
         serverMetrics.addProperty("sampleTicks", measuredServerTicks);
         serverMetrics.addProperty("meanTickMicros", measuredServerTicks == 0 ? 0 : totalServerNanos / 1000.0 / measuredServerTicks);
         serverMetrics.addProperty("maxTickMicros", maxServerNanos / 1000.0);
         result.add("serverMetrics", serverMetrics);
+        result.add("serverPhaseMetrics", serverPhaseMetrics(server));
         result.add("source", blockState(server.overworld(), SOURCE));
         result.add("destination", blockState(server.overworld(), DESTINATION));
         result.add("door", blockState(server.overworld(), DOOR));

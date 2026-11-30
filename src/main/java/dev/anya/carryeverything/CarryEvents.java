@@ -108,9 +108,10 @@ public final class CarryEvents {
         next.putBoolean(CarryManager.SHOULDERS_KEY,old.getBoolean(CarryManager.SHOULDERS_KEY));
         next.putInt(CarryInteractions.SLOT_KEY,old.getInt(CarryInteractions.SLOT_KEY));
     }
-    @SubscribeEvent public static void join(EntityJoinLevelEvent event) {
+    @SubscribeEvent(receiveCanceled=true) public static void join(EntityJoinLevelEvent event) {
         if(event.getLevel() instanceof ServerLevel l && event.loadedFromDisk()) {
-            if(event.getEntity() instanceof HouseBodyEntity body){l.getServer().execute(()->{if(!body.isRemoved())HouseController.loaded(body);});return;}
+            if(event.getEntity() instanceof HouseBodyEntity body){HouseController.queueLoaded(body,event::isCanceled);return;}
+            if(event.isCanceled())return;
             if(event.getEntity().getTags().contains("carryeverything_ephemeral_display")){event.setCanceled(true);return;}
             l.getServer().execute(() -> { if(!event.getEntity().isRemoved()) { CarryPortals.recover(event.getEntity()); CarryManager.get(l.getServer()).recover(event.getEntity()); } });
         }

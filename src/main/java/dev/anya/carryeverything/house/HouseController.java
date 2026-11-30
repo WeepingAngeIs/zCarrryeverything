@@ -16,14 +16,17 @@ import dev.anya.carryeverything.carry.SafeGround;
 import dev.anya.carryeverything.compat.CarryOnCompat;
 import dev.anya.carryeverything.house.network.HouseNetwork;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.WeakHashMap;
+import java.util.function.BooleanSupplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
@@ -51,12 +54,15 @@ public final class HouseController implements AssemblyBridge {
     private final Map<UUID, Capture> captures = new HashMap<>();
     private final Map<UUID, Placement> placements = new HashMap<>();
     private final Map<UUID, Integer> feedbackAt = new HashMap<>();
-    private final Set<UUID> pendingRetirement = new HashSet<>();
+    private final Set<HouseBodyEntity> pendingRetirement = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final List<PendingLoad> pendingLoads = new ArrayList<>();
+    private final Set<HouseBodyEntity> pendingNativeLoads = Collections.newSetFromMap(new WeakHashMap<>());
     private long measuredTicks,totalTickNanos,maxTickNanos;
 
     private record Capture(UUID owner, CandidateView candidate, List<Vec3> route,
                            Map<UUID, Vec3> recovery, Vec3 carrier) { }
     private record Placement(Vec3 from, Vec3 to, List<HouseTransport.OccupantMove> occupants) { }
+    private record PendingLoad(HouseBodyEntity body, BooleanSupplier canceled) { }
     private static final class Binding {
         final UUID owner, token;
         final List<Vec3> route;
@@ -318,6 +324,37 @@ public final class HouseController implements AssemblyBridge {
         HouseController self=get(server);
         long start=System.nanoTime();
         try {
+          // EntityJoinLevelEvent precedes native registration. A server.execute
+          // call can run inline there, so only this explicit Post-tick queue may
+          // reconcile/discard saved views after their tracking callbacks exist.
+          List<PendingLoad> loadedThisTick=List.copyOf(self.pendingLoads);
+          self.pendingLoads.clear();
+          for (PendingLoad pending : loadedThisTick) {
+            // Read cancellation after every join listener has finished. NeoForge
+            // can call onAddedToLevel even when that event rejected registration.
+            if (pending.canceled().getAsBoolean()) self.removeView(pending.body());
+            else self.pendingNativeLoads.add(pending.body());
+          }
+          for (HouseBodyEntity body : List.copyOf(self.pendingNativeLoads)) {
+            if (body.isRemoved()) {
+                self.removeView(body);
+                continue;
+            }
+            if (!body.isAddedToLevel() || !(body.level() instanceof ServerLevel level)
+                    || level.getEntity(body.getId()) != body) {
+                // Native lookup can omit a registered hidden chunk, so absence
+                // does not authorize discarding its saved view. Stop unverified
+                // collision/transport registration and retry when visible. Weak
+                // retention lets a rejected orphan disappear without a leak.
+                HouseCollisions.removed(body);
+                HouseTransport.removed(body);
+                continue;
+            }
+            self.pendingNativeLoads.remove(body);
+            HouseCollisions.added(body);
+            HouseTransport.initialize(body);
+            loaded(body);
+          }
           for (var item : List.copyOf(self.bindings.entrySet())) {
             try {self.tickBinding(item.getValue());}
             catch(RuntimeException failure){
@@ -328,10 +365,8 @@ public final class HouseController implements AssemblyBridge {
             }
           }
           if(server.getTickCount()%20==0) {
-            for(UUID token:Set.copyOf(self.pendingRetirement)) {
-                HouseBodyEntity body=self.bodies.get(token);
-                if(body==null || body.isRemoved())self.pendingRetirement.remove(token);
-                else if(self.groundOccupants(body,false)){self.removeView(body);self.pendingRetirement.remove(token);}
+            for(HouseBodyEntity body:List.copyOf(self.pendingRetirement)) {
+                if(body.isRemoved()||self.groundOccupants(body,false))self.removeView(body);
             }
             for(ServerPlayer player:server.getPlayerList().getPlayers()) {
                 if(player.getPersistentData().contains(RECOVERY_KEY,10) && !self.isOccupant(player)) self.recoverPlayer(player);
@@ -419,7 +454,7 @@ public final class HouseController implements AssemblyBridge {
                     emergency.initialize(new BodyView(token,capture.owner(),level.dimension(),Vec3.atLowerCornerOf(capture.candidate().sourceOrigin()),
                             capture.candidate().size(),capture.candidate().containsSpawner(),capture.candidate().cells()));
                     HouseTransport.freeze(emergency,"Recovery floor only; partial custody cannot be placed elsewhere.");
-                    if(level.addFreshEntity(emergency)){bodies.put(token,emergency);pendingRetirement.add(token);}else HouseTransport.removed(emergency);
+                    if(level.addFreshEntity(emergency)){bodies.put(token,emergency);pendingRetirement.add(emergency);}else HouseTransport.removed(emergency);
                 }
             }
         }
@@ -439,17 +474,18 @@ public final class HouseController implements AssemblyBridge {
                 }
             }
         }
-        if(!groundOccupants(body,false))pendingRetirement.add(token);
+        if(!groundOccupants(body,false))pendingRetirement.add(body);
         else HouseTransport.releaseOccupants(body);
     }
     @Override public void retire(MinecraftServer ignored,UUID token){
         bindings.remove(token);captures.remove(token);placements.remove(token);
         HouseBodyEntity body=bodies.get(token);if(body==null||body.isRemoved())return;
-        if(!groundOccupants(body,false)){HouseTransport.freeze(body,"Waiting for safe occupant egress after placement.");pendingRetirement.add(token);return;}
+        if(!groundOccupants(body,false)){HouseTransport.freeze(body,"Waiting for safe occupant egress after placement.");pendingRetirement.add(body);return;}
         removeView(body);
     }
     private void removeView(HouseBodyEntity body){
-        HouseTransport.releaseOccupants(body);HouseTransport.removed(body);bodies.remove(body.token());body.discard();
+        HouseTransport.releaseOccupants(body);HouseTransport.removed(body);HouseCollisions.removed(body);
+        pendingRetirement.remove(body);pendingNativeLoads.remove(body);bodies.remove(body.token(),body);body.discard();
     }
 
     public static BlockCarryService.Result park(ServerPlayer actor){
@@ -567,15 +603,19 @@ public final class HouseController implements AssemblyBridge {
         if(ground.isEmpty())ground=groundOutside(player,new AABB(player.position(),player.position()).inflate(0.01),player.position());
         if(ground.isPresent()){SafeGround.move(player,ground.get());player.getPersistentData().remove(RECOVERY_KEY);}
     }
-    public static void loaded(HouseBodyEntity body){
+    public static void queueLoaded(HouseBodyEntity body,BooleanSupplier canceled){
+        if(body.level() instanceof ServerLevel level&&body.loadedFromDisk()&&!body.isRemoved())
+            get(level.getServer()).pendingLoads.add(new PendingLoad(body,canceled));
+    }
+    private static void loaded(HouseBodyEntity body){
         if(!(body.level() instanceof ServerLevel level)||!body.initialized()||!body.loadedFromDisk())return;
         HouseController self=get(level.getServer());
         var view=AssemblyCustodyService.bodyView(level.getServer(),body.token());
         HouseBodyEntity existing=self.bodies.get(body.token());
         if(view.isEmpty()||!sameView(body,view.get())||(existing!=null&&!existing.isRemoved()&&existing!=body)){
             HouseTransport.freeze(body,"Stale collision view; awaiting safe removal.");
-            if(self.groundOccupants(body,false)){HouseTransport.removed(body);body.discard();}
-            else {self.bodies.putIfAbsent(body.token(),body);self.pendingRetirement.add(body.token());}
+            if(self.groundOccupants(body,false))self.removeView(body);
+            else {self.bodies.putIfAbsent(body.token(),body);self.pendingRetirement.add(body);}
             return;
         }
         self.bodies.put(body.token(),body);HouseTransport.freeze(body,"Saved floor is parked; explicit custody recovery is required.");

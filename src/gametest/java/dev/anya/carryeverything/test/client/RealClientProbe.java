@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import dev.anya.carryeverything.house.HouseBodyEntity;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -384,9 +385,24 @@ public final class RealClientProbe {
             });
             result.add("players", players);
             List<String> trackedPigs = new ArrayList<>();
+            JsonArray trackedHouses = new JsonArray();
             double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY, minZ = Double.POSITIVE_INFINITY;
             double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
             for (Entity entity : minecraft.level.entitiesForRendering()) {
+                if (entity instanceof HouseBodyEntity body) {
+                    JsonObject house = new JsonObject();
+                    house.addProperty("id", body.getId());
+                    house.addProperty("uuid", body.getStringUUID());
+                    house.addProperty("token", body.token() == null ? null : body.token().toString());
+                    house.addProperty("removed", body.isRemoved());
+                    house.addProperty("initialized", body.initialized());
+                    house.addProperty("frozen", body.frozen());
+                    house.addProperty("revision", body.revision());
+                    JsonObject origin = new JsonObject();
+                    origin.addProperty("x", body.getX()); origin.addProperty("y", body.getY()); origin.addProperty("z", body.getZ());
+                    house.add("origin", origin);
+                    trackedHouses.add(house);
+                }
                 if (entity.getType() == EntityType.PIG && entity.isAlive()
                         && (observedPigs.isEmpty() || observedPigs.contains(entity.getUUID()))) {
                     trackedPigs.add(entity.getStringUUID());
@@ -395,6 +411,8 @@ public final class RealClientProbe {
                     maxX = Math.max(maxX, box.maxX); maxY = Math.max(maxY, box.maxY); maxZ = Math.max(maxZ, box.maxZ);
                 }
             }
+            result.add("trackedHouseBodies", trackedHouses);
+            result.addProperty("trackedHouseBodyCount", trackedHouses.size());
             trackedPigs.sort(String::compareTo);
             result.add("trackedLivingPigUuids", JSON.toJsonTree(trackedPigs));
             if (!trackedPigs.isEmpty()) {

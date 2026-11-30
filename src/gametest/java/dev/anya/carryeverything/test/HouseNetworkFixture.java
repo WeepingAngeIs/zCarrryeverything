@@ -11,6 +11,7 @@ import dev.anya.carryeverything.block.BlockProtection;
 import dev.anya.carryeverything.block.CarryBlockPermissionEvent;
 import dev.anya.carryeverything.block.OpacAdapter;
 import dev.anya.carryeverything.house.HouseSelection;
+import dev.anya.carryeverything.house.HouseBodyEntity;
 import dev.anya.carryeverything.house.HouseController;
 import dev.anya.carryeverything.house.HouseCollisions;
 import dev.anya.carryeverything.house.HouseTransport;
@@ -32,6 +33,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
@@ -316,6 +318,29 @@ public final class HouseNetworkFixture {
         result.addProperty("realPlacementEvents", realPlacementEvents);
         result.add("houseTransportMetrics", JSON.toJsonTree(HouseTransport.metrics()));
         result.add("houseControllerMetrics", JSON.toJsonTree(HouseController.metrics(server)));
+        // Enumerate the actual server entity stores independently of controller
+        // and transport registries. Retain removed entries if an iterable still
+        // exposes them; they are exactly the stale add/remove race under test.
+        JsonArray trackedBodies = new JsonArray();
+        int removedBodies = 0;
+        for (ServerLevel level : server.getAllLevels()) for (Entity entity : level.getAllEntities()) {
+            if (!(entity instanceof HouseBodyEntity body)) continue;
+            JsonObject item = new JsonObject();
+            item.addProperty("id", body.getId());
+            item.addProperty("uuid", body.getStringUUID());
+            item.addProperty("token", body.token() == null ? null : body.token().toString());
+            item.addProperty("removed", body.isRemoved());
+            item.addProperty("frozen", body.frozen());
+            item.addProperty("revision", body.revision());
+            item.addProperty("dimension", level.dimension().location().toString());
+            item.add("origin", vector(body.position()));
+            trackedBodies.add(item);
+            if (body.isRemoved()) removedBodies++;
+        }
+        result.add("worldTrackedHouseBodies", trackedBodies);
+        result.addProperty("worldTrackedHouseBodyCount", trackedBodies.size());
+        result.addProperty("worldTrackedRemovedHouseBodyCount", removedBodies);
+        result.addProperty("worldTrackedHouseBodyScope", "All ServerLevel.getAllEntities iterables; includes removed entries if exposed; independent of controller and transport registries");
         JsonObject houses = new JsonObject();
         for (String name : List.of("CarryA", "CarryB")) {
             ServerPlayer player = server.getPlayerList().getPlayerByName(name);

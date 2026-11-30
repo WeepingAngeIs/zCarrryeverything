@@ -89,6 +89,56 @@ def body_overhead(snapshot: dict) -> bool:
     return math.sqrt(sum((body["origin"][axis] - target[axis]) ** 2 for axis in target)) < 0.025
 
 
+def verify_tracked_bodies(fixture: HouseFixture, a: native.Client, b: native.Client,
+                          report: dict, expected: int, token: str | None, label: str) -> dict:
+    """Independent world/client entity enumeration, with ordinary packet convergence."""
+    first_matching_tick: int | None = None
+    last: dict = {}
+
+    def converged() -> dict | None:
+        nonlocal first_matching_tick, last
+        server = fixture.fixture()
+        clients = {client.name: client.state() for client in (a, b)}
+        bodies = server["worldTrackedHouseBodies"]
+        last = {"serverTick": server["tick"], "serverBodies": bodies,
+                "clients": {name: {"count": state.get("trackedHouseBodyCount"),
+                                     "bodies": state.get("trackedHouseBodies")} for name, state in clients.items()}}
+        native.require(server["worldTrackedHouseBodyCount"] == len(bodies), "Server body-count observation is inconsistent")
+        matches = len(bodies) == expected and not any(body["removed"] for body in bodies)
+        if expected == 1:
+            matches = matches and bodies[0]["token"] == token
+        server_ids = {(body["id"], body["uuid"], body["token"]) for body in bodies}
+        for state in clients.values():
+            native.require("trackedHouseBodies" in state and "trackedHouseBodyCount" in state,
+                           "Native client lacks independent house-entity telemetry")
+            observed = state["trackedHouseBodies"]
+            matches = matches and state["trackedHouseBodyCount"] == len(observed) == expected
+            matches = matches and all(not body["removed"] and body["initialized"] for body in observed)
+            matches = matches and {(body["id"], body["uuid"], body["token"]) for body in observed} == server_ids
+        if not matches:
+            first_matching_tick = None
+            return None
+        if first_matching_tick is None:
+            first_matching_tick = server["tick"]
+        # Keep observing through ten real server ticks so an immediately empty
+        # client list cannot conceal a delayed stale spawn packet.
+        if server["tick"] - first_matching_tick < 10:
+            return None
+        return {"server": server, "clients": clients, "stableServerTicks": server["tick"] - first_matching_tick}
+
+    try:
+        observed = native.eventually(converged, label, 30)
+    finally:
+        native.trace("independent-house-body-tracking", name=label, expectedCount=expected,
+                     expectedToken=token, observed=last)
+    native.check(report, label, expectedCount=expected, expectedToken=token,
+                 stableServerTicks=observed["stableServerTicks"],
+                 serverBodies=observed["server"]["worldTrackedHouseBodies"],
+                 clientBodies={name: state["trackedHouseBodies"] for name, state in observed["clients"].items()},
+                 observation="Actual ServerLevel entity stores and both ClientLevel render-entity stores; no controller registry shortcut")
+    return observed["server"]
+
+
 def assert_diamond_payload(snapshot: dict) -> None:
     payloads = snapshot["houses"]["CarryA"]["inventoryDiamondPayloads"]
     native.require(sum(item["count"] for item in payloads) == 7 and all(
@@ -381,14 +431,21 @@ def first_carry_and_party(fixture: HouseFixture, a: native.Client, b: native.Cli
     original = canonical_region(fixture.fixture()["sourceHouse"])
     a.command("wait", ticks=120)
     idle = fixture.fixture()
+    native.require(idle["serverPhaseMetrics"]["sampleTicks"] > 0
+                   and idle["serverPhaseMetrics"]["totalObservedTicks"] > 0
+                   and idle["serverPhaseMetrics"]["lastCompletedServerTick"] >= 0,
+                   "The idle server-phase timing ring contains no actual completed samples")
     native.check(report, "house-two-client-idle-server-baseline", serverTick=idle["tick"],
                  wholeServer=idle["serverMetrics"], controller=idle["houseControllerMetrics"],
-                 planner=idle["houseTransportMetrics"], idleClientTicks=120, connectedPlayers=2)
+                 planner=idle["houseTransportMetrics"], serverPhases=idle["serverPhaseMetrics"],
+                 idleClientTicks=120, connectedPlayers=2)
     state, token = confirm_house(fixture, a, 55, "sourceHouse")
+    state = verify_tracked_bodies(fixture, a, b, report, 1, token,
+                                  "held-survival-house-has-one-actual-server-and-client-body")
     native.require(state["houses"]["CarryA"]["gameMode"] == "survival", "Baseline house capture must run in Survival")
     native.check(report, "survival-house-timed-capture-and-real-reservation-witnesses", server=state)
     b.command("command", text="gamemode spectator")
-    native.camera_at(fixture, b, 8, 75, -7, (0.5, 69, 3.5))
+    native.camera_at(fixture, b, 8, 68, -7, (0.5, 68.2, 3.5))
     capture(report, fixture, b, "house-above-walking-carrier", "Original visible55-cell house above the actual Survival carrier")
     b.command("command", text="gamemode survival")
     teleport(fixture, b, 18.5, 65, 0.5)
@@ -417,6 +474,8 @@ def first_carry_and_party(fixture: HouseFixture, a: native.Client, b: native.Cli
                        "Authorized retry places the exact55-cell world house", 60)
     native.require(all(cell["block"] == "minecraft:air" for cell in state["sourceHouse"]), "Successful house placement left a second source copy")
     native.check(report, "house-real-party-authorized-placement-and-exact-nbt", server=state, original=original)
+    verify_tracked_bodies(fixture, a, b, report, 0, None,
+                          "first-placement-removes-every-actual-server-and-client-house-body")
     b.command("command", text="gamemode spectator")
     native.camera_at(fixture, b, 12, 69, -3, (18, 67, 4))
     capture(report, fixture, b, "house-placed-in-authorized-claim", "Actual55-cell house restored as world blocks with original chest payload")
@@ -516,6 +575,8 @@ def spawner_controls(fixture: HouseFixture, a: native.Client, b: native.Client, 
                        "The lifted native occupant stands on the translated collision floor")
     native.require(state["houses"]["CarryA"]["custody"]["containsSpawner"], "Spawner custody flag was not derived from the actual selected cells")
     native.check(report, "creative-spawner-house-lifts-real-supported-occupant", server=state)
+    verify_tracked_bodies(fixture, a, b, report, 1, token,
+                          "held-spawner-house-has-one-actual-server-and-client-body")
     return original, token
 
 
@@ -544,18 +605,24 @@ def moving_interior(fixture: HouseFixture, a: native.Client, b: native.Client, r
     native.check(report, "two-native-players-walk-with-moving-floor-and-solid-wall", before=before, after=after,
                  clientBefore=before_client, clientAfter=observed_client)
     b.command("camera", mode="FIRST_PERSON")
-    b.command("look", yaw=180, pitch=15)
+    b.command("look", yaw=135, pitch=25)
     capture(report, fixture, b, "house-native-interior-walking", "Original Survival occupant view inside the carried house after independent keyboard movement")
     baseline = fixture.fixture()
     for yaw in (0, 180, 0, 180):
         a.command("walk", forward=True, yaw=yaw, pitch=0, ticks=15)
     measured = fixture.fixture()
+    native.require(baseline["serverPhaseMetrics"]["sampleTicks"] > 0
+                   and measured["serverPhaseMetrics"]["sampleTicks"] > 0
+                   and measured["serverPhaseMetrics"]["totalObservedTicks"] > baseline["serverPhaseMetrics"]["totalObservedTicks"]
+                   and measured["serverPhaseMetrics"]["lastCompletedServerTick"] > baseline["serverPhaseMetrics"]["lastCompletedServerTick"],
+                   "The server-phase timing samples did not advance during actual native house movement")
     native.check(report, "house-native-movement-profile", blocks=56, bounds=[4, 4, 4], connectedPlayers=2,
                  nativeCarrierMovementTicks=60, serverTickStart=baseline["tick"], serverTickEnd=measured["tick"],
                  plannerBefore=baseline["houseTransportMetrics"], plannerAfter=measured["houseTransportMetrics"],
                  controllerBefore=baseline["houseControllerMetrics"], controllerAfter=measured["houseControllerMetrics"],
                  wholeServerBefore=baseline["serverMetrics"], wholeServerAfter=measured["serverMetrics"],
-                 metricBoundary="Planner metrics exclude controller permission hooks and custody IO; whole-server rolling timings include all server work")
+                 serverPhasesBefore=baseline["serverPhaseMetrics"], serverPhasesAfter=measured["serverPhaseMetrics"],
+                 metricBoundary="Planner metrics exclude controller permission hooks and custody IO. Legacy wholeServer fields are Minecraft's rolling100-tick ring recorded before NeoForge ServerTickEvent.Post. serverPhases measures Pre HIGHEST through Post LOWEST, including NORMAL Post services but not work outside that boundary. Neither field is whole-process cost.")
     a.command("walk", forward=True, yaw=-90, pitch=0, ticks=45)
     blocked = fixture.fixture()
     native.require(blocked["actors"]["CarryA"]["x"] < 20.05 and blocked["houseBodyEntity"]["origin"]["x"] + 4 <= 22.02,
@@ -654,11 +721,17 @@ def run_house_suite(rcon: native.Rcon, a: native.Client, b: native.Client, repor
                        "Held spawner house custody did not survive normal restart")
         native.require({cell.get("reservationReceipt") for cell in selected_cells(rejoined["firstHouseDestination"])} == source_receipts,
                        "Restart did not retain the same independent source reservation witnesses")
+        rejoined = verify_tracked_bodies(fixture, a, b, report, 1, token,
+                                         "held-house-restart-preserves-one-tracked-body-before-recovery")
+        native.require(rejoined["worldTrackedHouseBodies"][0]["frozen"],
+                       "Saved HELD house resumed movement before the owner's explicit recovery")
         house_command(a, "recover " + token)
         recovered = wait_state(fixture, lambda s: s["houses"]["CarryA"]["custody"]["phase"] == "HELD"
                                and body_overhead(s),
                                "Normal owner recovery resumes reconciled held custody")
         native.check(report, "house-held-normal-process-restart-and-owner-recovery", before=parked, rejoined=rejoined, recovered=recovered)
+        verify_tracked_bodies(fixture, a, b, report, 1, token,
+                              "held-house-restart-reconciles-one-actual-server-and-client-body")
 
         # A late real placement veto permits earlier cells, including the
         # inventory, to become authoritative world blocks before it fails.
@@ -701,6 +774,8 @@ def run_house_suite(rcon: native.Rcon, a: native.Client, b: native.Client, repor
                        and resumed["houses"]["CarryA"]["inventoryDiamonds"] == 7,
                        "Restart replayed inventory into an already-real delivered chest")
         assert_diamond_payload(resumed)
+        resumed = verify_tracked_bodies(fixture, a, b, report, 0, None,
+                                        "partial-placement-restart-retires-every-saved-house-body-view")
         if resumed["houses"]["CarryA"]["hasCustody"]:
             native.require(resumed["houses"]["CarryA"]["custody"]["phase"] != "HELD" and "houseBodyView" not in resumed,
                            "Partial restart reconstructed a second complete house")
@@ -716,9 +791,13 @@ def run_house_suite(rcon: native.Rcon, a: native.Client, b: native.Client, repor
         assert_diamond_payload(final)
         native.check(report, "house-partial-process-restart-does-not-replay-delivered-nbt", before=partial, rejoined=resumed,
                      final=final, expectedFinal=expected_final, exactDiamondTotal=7)
+        final = verify_tracked_bodies(fixture, a, b, report, 0, None,
+                                     "final-recovery-removes-every-actual-server-and-client-house-body")
         b.command("command", text="gamemode spectator")
         native.camera_at(fixture, b, 11, 73, 4, (18, 67, 12))
         capture(report, fixture, b, "house-recovered-world-structure", "Original fully placed house after normal partial-journal restart and exact inventory conservation")
+        verify_tracked_bodies(fixture, a, b, report, 0, None,
+                              "recovered-world-capture-retains-zero-house-body-views")
         report["housePrototypeTested"] = True
         report["houseFinalState"] = final
         report["houseWorldResetAfterConstruction"] = False

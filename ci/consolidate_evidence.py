@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,7 +19,8 @@ run = os.environ["GITHUB_RUN_ID"]
 commit = os.environ["GITHUB_SHA"]
 base = "https://github.com/WeepingAngeIs/zCarrryeverything"
 historical_commits = {"46515225082": "3a67b17190b324220e69228cb886ce3ebd4a344f",
-                      "46520685887": "c198105585733f0efb25409ff2a177a769e146c8"}
+                      "46520685887": "c198105585733f0efb25409ff2a177a769e146c8",
+                      "46532127374": "90f4a876863bb82d65fbf8a830b97dbb1c3c892b"}
 captures = []
 reports = []
 binaries = []
@@ -84,14 +86,18 @@ index = {"commit": commit, "runId": run, "runUrl": base + "/actions/runs/" + run
                         "The original 100-entity stress result is a head-seat column from run 46515225082 and has no screenshot.",
                         "A later rendered 100-entity scene is separate visual evidence with its own count, geometry, commit and run.",
                         "The completed branching 100-pig captures from run 46520685887 are reused unchanged. They show that original alpha.1 build; new house work is separately identified.",
+                        "Run 46532127374 passed its then-current automated checks, but original-image review exposed a stale loaded house view. Its original captures and warnings are retained; later runs add independent native entity-count checks.",
+                        "Historical wholeServer timing labels refer to a vanilla ring that excludes NeoForge server Post handlers. Read PROFILING-AND-VISUAL-REVIEW.md; newer serverPhaseMetrics explicitly measure from highest-priority Pre through lowest-priority Post.",
                         "100 carried entities does not mean 100 connected players.",
                         "Only isolated fixture worlds and test identities are used; world/player save data and game assets are excluded."]}
 (OUT / "EVIDENCE-INDEX.json").write_text(json.dumps(index, indent=2) + "\n")
+shutil.copy2(ROOT / "docs" / "profiling-scope.md", OUT / "PROFILING-AND-VISUAL-REVIEW.md")
 lines = ["# Carry Everything evidence batch", "", f"Commit: `{commit}`", "", f"[Actions run {run}]({index['runUrl']})", "",
          "## How to read this batch", ""] + ["- " + s for s in index["boundaries"]]
 lines += ["", "Each original PNG is listed with its SHA-256, source commit and run in `EVIDENCE-INDEX.json`.",
           "The corresponding visual `report.json` identifies the scenario and any later failure. A capture is not a whole-suite pass.",
           "Historical artifacts are reused without rerunning their jobs. Current reports retain their independent pass/fail outcomes.",
+          "The [profiling and visual-review addendum](PROFILING-AND-VISUAL-REVIEW.md) clarifies historical timing labels and the screenshot-discovered stale house view.",
           "", "## Job outcomes", ""]
 lines += [f"- {name}: {result}" for name, result in index["jobs"].items()]
 lines += ["", "## Original captures", "", "| File | Source run | SHA-256 |", "| --- | --- | --- |"]
