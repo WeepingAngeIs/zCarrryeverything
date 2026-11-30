@@ -26,6 +26,20 @@ unexpected partial decoding, client disconnect or RCON failure aborts the suite.
 RCON commands and completion markers are serialized after a response, avoiding
 Minecraft's one-request-per-read RCON limitation.
 
+Portal negatives are separate: the first refuses a member during preflight;
+the second permits preflight and vetoes that member's second travel event after
+earlier members have actually changed dimensions. Received dimension packets and
+final server snapshots prove partial transfer, rollback and safe grounding. A
+low top-slab ceiling test uses normal crouch input and a hand passenger hitting
+a wall to check that clearance correction preserves the crouching pose.
+
+After the standalone scenarios pass, the probe acquires a filled chest and
+saves its expected contents and owner UUID. The launcher issues a normal RCON
+`stop`, requires a clean server-process exit, then launches the same world again.
+The same TCP identities rejoin and place the journaled chest without fixture
+reset. `server-lifecycle.json`, two server logs, changed boot identifiers, and
+the exact before/after payload comparison record the real restart boundary.
+
 These protocol clients do **not** render a screen or run NeoForge client mods.
 They cannot prove animations, camera behavior, UI appearance or exact Fae/Origins
 integration. Scaled players test only Minecraft's scale geometry. No actual Fae
@@ -38,6 +52,13 @@ The 100-node logical graph test and a 100-live-entity test, when reported, are
 separate from a 100-player stress test. Four connections are never reported as
 100 players.
 
+Stress evidence records CarryManager's own work separately from whole-server
+rolling tick timings (`MinecraftServer.getTickTimesNanos`, the source used by
+NeoForge's TPS command). The whole-server baseline uses the same four players
+and 102 idle fixture mobs before attachment; the carrying sample follows 200
+ticks with 100 carried entities. These runner-specific measurements are not a
+claim of 100-player performance or a general server capacity guarantee.
+
 ## Optional real-provider profiles
 
 `CARRY_TEST_FTB=true bash ci/run-network-tests.sh` launches the server with
@@ -49,6 +70,23 @@ rights, interaction rights and admin bypass. Both positive and negative controls
 require normal protection with bypass disabled. Source pickup and destination
 placement are actual client interactions; fixture code neither creates claims
 nor modifies FTB settings.
+
+These clients implement NeoForge's optional `c:version`/`c:register` negotiation
+and advertise only seven FTB Chunks payloads with complete strict decoders:
+general claim counts, server identity, player visibility, single/multiple chunk
+updates, distant player positions, and death positions. Decoded state is retained
+in the report and compared with the actual claim owner/team. Unsupported FTB UI
+channels remain unadvertised; malformed or unexpected FTB packets fail the run.
+This is an explicit optional protocol consumer, not a claimed NeoForge client.
+
+`CARRY_TEST_OPAC=true bash ci/run-network-tests.sh` launches `-PopacTest` and
+checks the actual Open Parties and Claims release. Non-op CarryB creates its
+claim with `/oclaims claim`; owner pickup/placement succeeds while unrelated
+CarryA is denied at both source and destination. Admin and moderator modes must
+remain off. A third case checks an actually player-placed Creative spawner with
+the same owner/stranger controls and exact contents. OPAC's optional client
+channel is intentionally unadvertised: its official packet sender supports this
+and the probe does not claim to test OPAC's graphical interface.
 
 `-PcarryonTest runGameTestServer` adds five tests only when the real Carry On JAR
 is present. Its required network channels prevent the vanilla-compatible TCP
@@ -64,6 +102,7 @@ no real keybinding or rendered-client behavior is claimed.
 - NeoForge 1.21.1 GameTests: https://docs.neoforged.net/docs/1.21.1/misc/gametest/
 - NeoForge optional payload behavior: https://github.com/neoforged/NeoForge/blob/1.21.1/src/main/java/net/neoforged/neoforge/network/registration/NetworkRegistry.java
 - Payload registration: https://github.com/neoforged/NeoForge/blob/1.21.1/src/main/java/net/neoforged/neoforge/network/registration/PayloadRegistrar.java
+- Whole-server tick timing API: https://github.com/neoforged/NeoForge/blob/1.21.1/src/main/java/net/neoforged/neoforge/server/command/TPSCommand.java
 - Protocol-client API: https://github.com/PrismarineJS/node-minecraft-protocol/blob/master/docs/API.md
 - Packet schema: https://github.com/PrismarineJS/minecraft-data/blob/master/data/pc/1.21.1/protocol.json
 - Carry On pinned official release: https://modrinth.com/mod/carry-on/version/PV8oLZ1q

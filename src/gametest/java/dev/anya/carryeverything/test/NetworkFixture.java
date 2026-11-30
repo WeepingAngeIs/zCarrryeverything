@@ -7,7 +7,9 @@ import com.mojang.brigadier.arguments.BoolArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import dev.anya.carryeverything.block.BlockCarryService;
 import dev.anya.carryeverything.block.CarryBlockPermissionEvent;
+import dev.anya.carryeverything.block.ClaimProtection;
 import dev.anya.carryeverything.block.FtbChunksAdapter;
+import dev.anya.carryeverything.block.OpacAdapter;
 import dev.anya.carryeverything.carry.CarryManager;
 import dev.anya.carryeverything.carry.SafeGround;
 import java.util.ArrayList;
@@ -46,10 +48,12 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.NetherPortalBlock;
+import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.entity.SpawnerBlockEntity;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -68,6 +72,7 @@ import net.neoforged.fml.ModList;
  */
 public final class NetworkFixture {
     private static final Gson JSON = new Gson();
+    private static final UUID SERVER_SESSION_ID = UUID.randomUUID();
     private static final String[] NAMES = {"CarryA", "CarryB", "CarryC", "CarryD"};
     private static final Map<String, UUID> FIXTURES = new LinkedHashMap<>();
     private static final List<UUID> STRESS = new ArrayList<>();
@@ -86,6 +91,8 @@ public final class NetworkFixture {
     private static String expectedSpawner;
     private static String stage = "none";
     private static boolean denyTravel;
+    private static boolean denySecondTravel;
+    private static int memberNetherTravelAttempts;
     private static int travelDenials, entityDenials, pickupDenials, breakDenials, placeDenials;
 
     private NetworkFixture() {}
@@ -147,7 +154,7 @@ public final class NetworkFixture {
 
     private static void prepare(MinecraftServer server, String requested) {
         CarryManager manager = CarryManager.get(server);
-        if (requested.equals("spawner-configure")) {
+        if (requested.equals("spawner-configure") || requested.equals("opac-spawner-configure")) {
             ServerLevel level = server.overworld();
             if (!(level.getBlockEntity(SOURCE) instanceof SpawnerBlockEntity spawner)) {
                 throw new IllegalStateException("Place the spawner through a client packet first");
@@ -178,8 +185,9 @@ public final class NetworkFixture {
             spawner.loadWithComponents(tag, level.registryAccess());
             spawner.setChanged();
             expectedSpawner = fingerprint(spawner, level);
-            actor(server, "CarryA").getInventory().setItem(0, glove());
-            actor(server, "CarryA").inventoryMenu.broadcastChanges();
+            ServerPlayer placingPlayer = actor(server, requested.equals("opac-spawner-configure") ? "CarryB" : "CarryA");
+            placingPlayer.getInventory().setItem(0, glove());
+            placingPlayer.inventoryMenu.broadcastChanges();
             return;
         }
         if (requested.equals("spawner-creative") || requested.equals("spawner-survival")) {
@@ -189,7 +197,9 @@ public final class NetworkFixture {
         if (requested.equals("mining")) {
             ServerPlayer rider = actor(server, "CarryB");
             Vec3 eyes = rider.getEyePosition();
-            minePosition = BlockPos.containing(eyes.x + 1.25, eyes.y - 0.2, eyes.z);
+            // Leave room for the player's hand passenger to rotate toward the
+            // target. The previous x+1.25 fixture intersected that passenger.
+            minePosition = BlockPos.containing(eyes.x + 2.75, eyes.y - 0.2, eyes.z);
             rider.serverLevel().setBlock(minePosition, Blocks.STONE.defaultBlockState(), 3);
             return;
         }
@@ -221,10 +231,12 @@ public final class NetworkFixture {
         server.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, server);
         level.setDayTime(6000);
         level.setDefaultSpawnPos(new BlockPos(0, 65, 0), 0);
-        boolean blockStage = requested.startsWith("block-") || requested.equals("ftb-outside");
+        boolean blockStage = requested.startsWith("block-") || requested.startsWith("opac-") || requested.equals("ftb-outside") || requested.equals("crouch-clearance");
         for (int i = 0; i < NAMES.length; i++) {
+            if (requested.equals("real-client") && i >= 2) continue;
             ServerPlayer player = actor(server, NAMES[i]);
             player.setGameMode(GameType.SURVIVAL);
+            player.setShiftKeyDown(false);
             player.getAttribute(Attributes.SCALE).setBaseValue(
                     requested.equals("tree") && i == 0 ? 0.5 : requested.equals("tree") && i == 1 ? 1.25 : 1.0);
             double x = i == 0 ? 0.5 : blockStage ? 6.5 + i * 2 : i == 3 ? -0.8 : 0.5 + i * 1.3;
@@ -244,8 +256,11 @@ public final class NetworkFixture {
         if (requested.equals("ftb-outside")) {
             actor(server, "CarryB").teleportTo(level, -3.5, 65, 3.5, Set.of(), 0, 0);
         }
+        if (requested.equals("opac-outside")) {
+            actor(server, "CarryA").teleportTo(level, -3.5, 65, 3.5, Set.of(), 0, 0);
+        }
         switch (requested) {
-            case "tree", "logout", "death", "reset" -> { }
+            case "tree", "logout", "death", "reset", "real-client" -> { }
             case "entity", "entity-denied" -> {
                 Pig pig = EntityType.PIG.create(level);
                 if (pig == null) throw new IllegalStateException("Could not create vanilla pig");
@@ -273,16 +288,30 @@ public final class NetworkFixture {
                 CarryTestMod.FixturePig pig = spawnFixture(level, 2.0, 65, 0.5);
                 FIXTURES.put("door-rider", pig.getUUID());
             }
-            case "portal", "portal-blocked" -> {
+            case "crouch-clearance" -> {
+                // Floor at 64, feet at 65, top slab starts at 66.5: exactly
+                // 1.5 blocks of headroom. Start outside so ordinary sneak input
+                // chooses the pose before the player enters the low ceiling.
+                actor(server, "CarryA").teleportTo(level, -2.5, 65, 0.5, Set.of(), -90, 0);
+                var ceiling = Blocks.SMOOTH_STONE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.TOP);
+                for (int x = 0; x <= 4; x++) for (int z = -1; z <= 1; z++) {
+                    level.setBlock(new BlockPos(x, 66, z), ceiling, 3);
+                }
+                for (int z = -1; z <= 1; z++) level.setBlock(new BlockPos(3, 65, z), Blocks.STONE.defaultBlockState(), 3);
+                CarryTestMod.FixturePig pig = spawnFixture(level, 1.5, 65, 0.5);
+                FIXTURES.put("crouch-rider", pig.getUUID());
+            }
+            case "portal", "portal-blocked", "portal-late-veto" -> {
                 ServerLevel nether = server.getLevel(Level.NETHER);
                 if (nether == null) throw new IllegalStateException("Nether is absent");
                 clearArena(nether);
                 portal(level, 12);
                 portal(nether, 2);
                 denyTravel = requested.equals("portal-blocked");
+                denySecondTravel = requested.equals("portal-late-veto");
             }
-            case "block-chest", "block-denied", "block-place-denied", "block-break-denied", "ftb-outside" -> {
-                BlockPos chestPosition = requested.equals("ftb-outside") ? FTB_OUTSIDE_SOURCE : SOURCE;
+            case "block-chest", "block-denied", "block-place-denied", "block-break-denied", "ftb-outside", "opac-outside" -> {
+                BlockPos chestPosition = requested.equals("ftb-outside") || requested.equals("opac-outside") ? FTB_OUTSIDE_SOURCE : SOURCE;
                 level.setBlock(chestPosition, Blocks.CHEST.defaultBlockState(), 3);
                 ChestBlockEntity chest = (ChestBlockEntity) level.getBlockEntity(chestPosition);
                 ItemStack diamonds = new ItemStack(Items.DIAMOND, 7);
@@ -306,6 +335,14 @@ public final class NetworkFixture {
                 player.getInventory().setItem(0, new ItemStack(Items.SPAWNER, 1));
                 player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
                 player.inventoryMenu.broadcastChanges();
+            }
+            case "opac-spawner" -> {
+                ServerPlayer owner = actor(server, "CarryB");
+                owner.setGameMode(GameType.CREATIVE);
+                owner.getInventory().setItem(0, new ItemStack(Items.SPAWNER, 1));
+                owner.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+                owner.inventoryMenu.broadcastChanges();
+                actor(server, "CarryA").setGameMode(GameType.CREATIVE);
             }
             case "block-unknown-spawner" -> {
                 level.setBlock(SOURCE, Blocks.SPAWNER.defaultBlockState(), 3);
@@ -363,6 +400,8 @@ public final class NetworkFixture {
         DENY_BREAK.clear();
         DENY_PLACE.clear();
         denyTravel = false;
+        denySecondTravel = false;
+        memberNetherTravelAttempts = 0;
         expectedChest = null;
         expectedSpawner = null;
         minePosition = null;
@@ -377,11 +416,17 @@ public final class NetworkFixture {
     }
 
     private static void portal(ServerLevel level, int x) {
+        // Finish the entire frame before any portal cells can validate neighbors.
+        // Interleaved frame/interior construction can collapse an incomplete portal.
         for (int y = 64; y <= 72; y++) for (int z = -1; z <= 3; z++) {
             boolean frame = y == 64 || y == 72 || z == -1 || z == 3;
-            level.setBlock(new BlockPos(x, y, z), frame ? Blocks.OBSIDIAN.defaultBlockState()
-                    : Blocks.NETHER_PORTAL.defaultBlockState().setValue(NetherPortalBlock.AXIS, Direction.Axis.Z), 2);
+            if (frame) level.setBlock(new BlockPos(x, y, z), Blocks.OBSIDIAN.defaultBlockState(), 2);
         }
+        for (int y = 65; y <= 71; y++) for (int z = 0; z <= 2; z++)
+            level.setBlock(new BlockPos(x, y, z),
+                    Blocks.NETHER_PORTAL.defaultBlockState().setValue(NetherPortalBlock.AXIS, Direction.Axis.Z), 18);
+        if (!level.getBlockState(new BlockPos(x, 65, 0)).is(Blocks.NETHER_PORTAL))
+            throw new IllegalStateException("The gameplay portal fixture did not retain a portal block");
     }
 
     private static int setDenial(CommandSourceStack source, String kind, boolean enabled) {
@@ -416,9 +461,16 @@ public final class NetworkFixture {
         result.addProperty("x", entity.getX()); result.addProperty("y", entity.getY()); result.addProperty("z", entity.getZ());
         result.addProperty("yaw", entity.getYRot()); result.addProperty("pitch", entity.getXRot());
         result.addProperty("eyeY", entity.getEyeY());
+        result.addProperty("pose", entity.getPose().name());
+        result.addProperty("shift", entity.isShiftKeyDown());
+        result.addProperty("height", entity.getBbHeight());
+        result.addProperty("width", entity.getBbWidth());
         result.addProperty("alive", entity.isAlive());
         result.addProperty("removed", entity.isRemoved());
         result.addProperty("passenger", entity.isPassenger());
+        result.addProperty("portalProcess", entity.portalProcess != null);
+        result.addProperty("portalCooldown", entity.isOnPortalCooldown());
+        result.addProperty("feetBlock", BuiltInRegistries.BLOCK.getKey(entity.level().getBlockState(entity.blockPosition()).getBlock()).toString());
         result.addProperty("carried", manager.isCarried(entity));
         UUID parent = manager.carrierOf(entity);
         result.addProperty("carrier", parent == null ? null : parent.toString());
@@ -434,6 +486,7 @@ public final class NetworkFixture {
         CarryManager manager = CarryManager.get(server);
         JsonObject result = new JsonObject();
         result.addProperty("stage", stage);
+        result.addProperty("serverSessionId", SERVER_SESSION_ID.toString());
         result.addProperty("tick", server.getTickCount());
         result.addProperty("edgeCount", manager.totalEdges());
         JsonObject actors = new JsonObject();
@@ -478,6 +531,20 @@ public final class NetworkFixture {
         result.add("stressEntities", stress);
         result.addProperty("liveStressEntities", liveStress);
         result.add("metrics", JSON.toJsonTree(manager.metrics()));
+        // The same whole-server timing source used by NeoForge's /neoforge tps.
+        long[] serverTimes = server.getTickTimesNanos();
+        long totalServerNanos = 0, maxServerNanos = 0;
+        int measuredServerTicks = 0;
+        for (long nanos : serverTimes) if (nanos > 0) {
+            totalServerNanos += nanos;
+            maxServerNanos = Math.max(maxServerNanos, nanos);
+            measuredServerTicks++;
+        }
+        JsonObject serverMetrics = new JsonObject();
+        serverMetrics.addProperty("sampleTicks", measuredServerTicks);
+        serverMetrics.addProperty("meanTickMicros", measuredServerTicks == 0 ? 0 : totalServerNanos / 1000.0 / measuredServerTicks);
+        serverMetrics.addProperty("maxTickMicros", maxServerNanos / 1000.0);
+        result.add("serverMetrics", serverMetrics);
         result.add("source", blockState(server.overworld(), SOURCE));
         result.add("destination", blockState(server.overworld(), DESTINATION));
         result.add("door", blockState(server.overworld(), DOOR));
@@ -486,11 +553,18 @@ public final class NetworkFixture {
         if (expectedChest != null) result.addProperty("expectedChest", expectedChest);
         if (expectedSpawner != null) result.addProperty("expectedSpawner", expectedSpawner);
         if (minePosition != null) {
-            result.add("mine", blockState(server.overworld(), minePosition));
+            JsonObject mine = blockState(server.overworld(), minePosition);
+            ServerPlayer miner = server.getPlayerList().getPlayerByName("CarryB");
+            if (miner != null && miner.level() == server.overworld()) {
+                mine.addProperty("destroyProgress", server.overworld().getBlockState(minePosition)
+                        .getDestroyProgress(miner, server.overworld(), minePosition));
+            }
+            result.add("mine", mine);
             result.add("minePosition", JSON.toJsonTree(Map.of("x", minePosition.getX(), "y", minePosition.getY(), "z", minePosition.getZ())));
         }
         result.add("denials", JSON.toJsonTree(Map.of("travel", travelDenials, "entity", entityDenials,
                 "pickup", pickupDenials, "break", breakDenials, "place", placeDenials)));
+        result.addProperty("memberNetherTravelAttempts", memberNetherTravelAttempts);
         int seats = 0;
         for (ServerLevel level : server.getAllLevels()) for (Entity entity : level.getAllEntities()) {
             ResourceLocation type = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
@@ -513,10 +587,33 @@ public final class NetworkFixture {
                 policy.add("source", JSON.toJsonTree(FtbChunksAdapter.inspectClaim(player, server.overworld(), SOURCE)));
                 policy.add("outsideSource", JSON.toJsonTree(FtbChunksAdapter.inspectClaim(player, server.overworld(), FTB_OUTSIDE_SOURCE)));
                 policy.add("claimedDestination", JSON.toJsonTree(FtbChunksAdapter.inspectClaim(player, server.overworld(), FTB_CLAIMED_DESTINATION)));
+                policy.addProperty("sourceHasAuthorizedClaim", ClaimProtection.hasAuthorizedClaim(player, server.overworld(), SOURCE, BlockCarryService.rules().claimModIds()));
+                policy.addProperty("outsideHasAuthorizedClaim", ClaimProtection.hasAuthorizedClaim(player, server.overworld(), FTB_OUTSIDE_SOURCE, BlockCarryService.rules().claimModIds()));
+                policy.addProperty("destinationHasAuthorizedClaim", ClaimProtection.hasAuthorizedClaim(player, server.overworld(), FTB_CLAIMED_DESTINATION, BlockCarryService.rules().claimModIds()));
                 permissions.add(name, policy);
             }
             ftb.add("players", permissions);
             result.add("ftb", ftb);
+        }
+        if (ModList.get().isLoaded("openpartiesandclaims")) {
+            JsonObject opac = new JsonObject();
+            ModList.get().getModContainerById("openpartiesandclaims").ifPresent(container ->
+                    opac.addProperty("version", container.getModInfo().getVersion().toString()));
+            JsonObject permissions = new JsonObject();
+            for (String name : NAMES) {
+                ServerPlayer player = server.getPlayerList().getPlayerByName(name);
+                if (player == null) continue;
+                JsonObject policy = new JsonObject();
+                policy.add("source", JSON.toJsonTree(OpacAdapter.inspectClaim(player, server.overworld(), SOURCE)));
+                policy.add("outsideSource", JSON.toJsonTree(OpacAdapter.inspectClaim(player, server.overworld(), FTB_OUTSIDE_SOURCE)));
+                policy.add("claimedDestination", JSON.toJsonTree(OpacAdapter.inspectClaim(player, server.overworld(), FTB_CLAIMED_DESTINATION)));
+                policy.addProperty("sourceHasAuthorizedClaim", ClaimProtection.hasAuthorizedClaim(player, server.overworld(), SOURCE, BlockCarryService.rules().claimModIds()));
+                policy.addProperty("outsideHasAuthorizedClaim", ClaimProtection.hasAuthorizedClaim(player, server.overworld(), FTB_OUTSIDE_SOURCE, BlockCarryService.rules().claimModIds()));
+                policy.addProperty("destinationHasAuthorizedClaim", ClaimProtection.hasAuthorizedClaim(player, server.overworld(), FTB_CLAIMED_DESTINATION, BlockCarryService.rules().claimModIds()));
+                permissions.add(name, policy);
+            }
+            opac.add("players", permissions);
+            result.add("opac", opac);
         }
         return result;
     }
@@ -585,8 +682,10 @@ public final class NetworkFixture {
 
     @SubscribeEvent(priority = EventPriority.HIGH)
     public static void denyTravel(EntityTravelToDimensionEvent event) {
-        if (denyTravel && event.getEntity() instanceof ServerPlayer player
-                && player.getGameProfile().getName().equals("CarryC")) {
+        if (!(event.getEntity() instanceof ServerPlayer player)
+                || !player.getGameProfile().getName().equals("CarryC") || event.getDimension() != Level.NETHER) return;
+        memberNetherTravelAttempts++;
+        if (denyTravel || (denySecondTravel && memberNetherTravelAttempts == 2)) {
             event.setCanceled(true);
             travelDenials++;
         }

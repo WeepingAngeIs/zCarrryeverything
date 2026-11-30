@@ -49,9 +49,12 @@ const host = process.env.CARRY_TEST_HOST || '127.0.0.1'
 const port = Number(process.env.CARRY_TEST_PORT || 25565)
 const evidence = process.env.CARRY_TEST_EVIDENCE || path.resolve('../build/network-evidence')
 const ftbMode = process.env.CARRY_TEST_FTB === 'true'
+const opacMode = process.env.CARRY_TEST_OPAC === 'true'
+const installFtbProtocol = ftbMode ? require('./ftb_protocol').installFtbProtocol : null
+const restartResume = process.env.CARRY_TEST_PHASE === 'restart-resume'
 fs.mkdirSync(evidence, { recursive: true })
-const packets = fs.createWriteStream(path.join(evidence, 'packets.ndjson'))
-const report = {
+const packets = fs.createWriteStream(path.join(evidence, 'packets.ndjson'), { flags: restartResume ? 'a' : 'w' })
+const report = restartResume ? JSON.parse(fs.readFileSync(path.join(evidence, 'report.json'), 'utf8')) : {
   started: new Date().toISOString(),
   protocol: '1.21.1',
   implementation: 'minecraft-protocol@1.68.0',
@@ -64,7 +67,7 @@ const report = {
   scaleAttributeProxyOnly: true,
   thirdPartyClaimModsTested: false,
   actualHundredPlayerTest: false,
-  profile: ftbMode ? 'actual-ftb-claims' : 'standalone',
+  profile: ftbMode ? 'actual-ftb-claims' : opacMode ? 'actual-opac-claims' : 'standalone',
   opaquePackets: ['play.toClient.declare_recipes'],
   tests: [],
   limitations: [
@@ -74,8 +77,8 @@ const report = {
   ]
 }
 let currentTest = null
-let sentPackets = 0
-let receivedPackets = 0
+let sentPackets = restartResume ? report.sentPackets : 0
+let receivedPackets = restartResume ? report.receivedPackets : 0
 let infrastructureFailure = null
 class InfrastructureError extends Error {}
 function failInfrastructure (message, cause) {
@@ -221,14 +224,17 @@ class Actor {
     this.slots = []
     this.stateId = 0
     this.mountPackets = []
+    this.actionBars = []
     this.respawns = 0
     this.expectedEnd = false
     this.disconnected = false
+    this.sneaking = false
   }
 
   async connect () {
     this.expectedEnd = false
     this.disconnected = false
+    this.sneaking = false
     this.failure = null
     this.client = protocol.createClient({
       host, port, username: this.name, auth: 'offline', version: '1.21.1',
@@ -236,6 +242,12 @@ class Actor {
       disableChatSigning: true,
       clientSettings: { viewDistance: 3 }
     })
+    if (installFtbProtocol) {
+      installFtbProtocol(this.client, {
+        log: (kind, value) => log(kind, { actor: this.name, ...value }),
+        onError: error => this.client.emit('error', error)
+      })
+    }
     let readyResolve, readyReject
     const ready = new Promise((resolve, reject) => { readyResolve = resolve; readyReject = reject })
     const timeout = setTimeout(() => readyReject(new Error(this.name + ' login/position timed out')), 30000)
@@ -277,6 +289,9 @@ class Actor {
     this.client.on('ping', data => { if (!infrastructureFailure) this.send('pong', { id: data.id }) })
     this.client.on('respawn', () => { this.respawns++ })
     this.client.on('set_passengers', data => this.mountPackets.push(data))
+    this.client.on('system_chat', data => {
+      if (data.isActionBar && data.content?.type === 'string') this.actionBars.push(data.content.value)
+    })
     this.client.on('window_items', data => {
       if (data.windowId === 0) { this.slots = data.items; this.stateId = data.stateId }
     })
@@ -309,6 +324,8 @@ class Actor {
   send (packet, data, record = true) {
     requireInfrastructure()
     if (this.disconnected) throw new Error(this.name + ' is disconnected')
+    if (packet === 'entity_action' && data.actionId === 'start_sneaking') this.sneaking = true
+    if (packet === 'entity_action' && data.actionId === 'stop_sneaking') this.sneaking = false
     sentPackets++
     if (record) log('sent', { actor: this.name, packet, data })
     this.client.write(packet, data)
@@ -316,7 +333,7 @@ class Actor {
 
   command (command) { this.send('chat_command', { command }) }
   select (slot) { this.send('held_item_slot', { slotId: slot }) }
-  interact (entityId) { this.send('use_entity', { target: entityId, mouse: 0, hand: 0, sneaking: false }) }
+  interact (entityId) { this.send('use_entity', { target: entityId, mouse: 0, hand: 0, sneaking: this.sneaking }) }
   turn (yaw, pitch = 0) {
     this.position.yaw = yaw; this.position.pitch = pitch
     this.send('look', { yaw, pitch, onGround: true })
@@ -446,29 +463,31 @@ async function run (name, action) {
   requireInfrastructure()
 }
 
-async function aimSource () {
+async function aimSource (actor = A) {
   const s = await state()
-  A.lookAt(s.actors.CarryA, { x: 2, y: 65.5, z: 0.5 })
+  const from = s.actors[actor.name]
+  const east = from.x >= 3
+  actor.lookAt(from, { x: east ? 3 : 2, y: 65.5, z: 0.5 })
   await ticks(2)
-  A.clickBlock({ x: 2, y: 65, z: 0 }, 4, { x: 0, y: 0.5, z: 0.5 })
+  actor.clickBlock({ x: 2, y: 65, z: 0 }, east ? 5 : 4, { x: east ? 1 : 0, y: 0.5, z: 0.5 })
 }
 
-async function acquireBlock (timeout = 12000) {
-  await aimSource()
+async function acquireBlock (timeout = 12000, actor = A) {
+  await aimSource(actor)
   await ticks(2)
   let s = await state()
-  check('block pickup is not instantaneous', !s.actors.CarryA.heldBlock && s.source.block !== 'minecraft:air', { source: s.source.block })
-  s = await until(v => v.actors.CarryA.heldBlock && v.source.block === 'minecraft:air', 'mining-duration block acquisition', timeout)
+  check('block pickup is not instantaneous', !s.actors[actor.name].heldBlock && s.source.block !== 'minecraft:air', { source: s.source.block })
+  s = await until(v => v.actors[actor.name].heldBlock && v.source.block === 'minecraft:air', 'mining-duration block acquisition', timeout)
   return s
 }
 
-async function attemptPlace () {
+async function attemptPlace (actor = A) {
   let s = await state()
-  await A.move(s.actors.CarryA, { x: 3.5, y: 65, z: 0.5 })
+  await actor.move(s.actors[actor.name], { x: 3.5, y: 65, z: 0.5 })
   s = await state()
-  A.lookAt(s.actors.CarryA, { x: 4.5, y: 65, z: 0.5 })
+  actor.lookAt(s.actors[actor.name], { x: 4.5, y: 65, z: 0.5 })
   await ticks(2)
-  A.clickBlock({ x: 4, y: 64, z: 0 }, 1, { x: 0.5, y: 1, z: 0.5 })
+  actor.clickBlock({ x: 4, y: 64, z: 0 }, 1, { x: 0.5, y: 1, z: 0.5 })
   await ticks(5)
   return state()
 }
@@ -477,18 +496,26 @@ async function actualFtbClaims () {
   report.limitations = report.limitations.filter(line => !line.includes('third-party protection'))
   report.limitations.push('The FTB profile tests actual installed FTB Chunks/Teams server permissions with real protocol clients; its graphical interfaces and other claim mods are not tested.')
   await run('actual-ftb-owner-and-unallied-pickup-paired-controls', async () => {
+    check('all four clients negotiated only implemented optional FTB payloads', Object.values(actors).every(actor => {
+      const state = actor.client.ftbState
+      return state && !state.failed && state.handshake.version === 1 && state.handshake.playChannelsDeclared && state.handshake.firstPlayPayloadSeen && state.general && state.serverId
+    }))
     await setup('block-chest')
     let s = await state()
     check('actual FTB provider is installed and query is ready', !!s.ftb && s.ftb.players.CarryA.source.ready, { ftb: s.ftb })
     check('fresh source chunk starts unclaimed', !s.ftb.players.CarryA.source.claimed)
+    check('editable unclaimed land is not an authorized claim', !s.ftb.players.CarryA.sourceHasAuthorizedClaim)
     check('unallied player can edit unclaimed land before claim', s.ftb.players.CarryB.source.blockEditAllowed && s.ftb.players.CarryB.source.blockInteractAllowed)
     A.command('ftbteams party create CarryTest')
     await ticks(12)
     A.command('ftbchunks claim')
     s = await until(v => v.ftb?.players.CarryA.source.claimed && v.ftb.players.CarryA.source.ownerId === v.actors.CarryA.uuid, 'actual owner claim command', 12000)
     const owner = s.ftb.players.CarryA.source, stranger = s.ftb.players.CarryB.source
+    await until(() => A.client.ftbState.claims['minecraft:overworld/0/0']?.claimed && A.client.ftbState.general.claimed >= 1, 'owner receives decoded real claim packets')
+    check('client claim packet agrees with actual server owner team', A.client.ftbState.claims['minecraft:overworld/0/0'].teamId === owner.teamId)
     check('owner permission is positive without admin bypass', owner.actorMember && owner.blockEditAllowed && owner.blockInteractAllowed && !owner.bypassProtection, { owner })
     check('unallied player is denied by the real claim', !stranger.actorMember && !stranger.actorAlly && !stranger.blockEditAllowed && !stranger.bypassProtection, { stranger })
+    check('authorized-claim predicate distinguishes owner and stranger', s.ftb.players.CarryA.sourceHasAuthorizedClaim && !s.ftb.players.CarryB.sourceHasAuthorizedClaim)
     await B.move(s.actors.CarryB, { x: 3.5, y: 65, z: 0.5 })
     s = await state()
     B.lookAt(s.actors.CarryB, { x: 3, y: 65.5, z: 0.5 })
@@ -509,6 +536,7 @@ async function actualFtbClaims () {
     let s = await state()
     const policy = s.ftb.players.CarryB
     check('source is editable unclaimed land', policy.outsideSource.ready && !policy.outsideSource.claimed && policy.outsideSource.blockEditAllowed)
+    check('editable outside source is not counted as a claim', !policy.outsideHasAuthorizedClaim)
     check('destination is the owner claim and denies unrelated player', policy.claimedDestination.claimed && !policy.claimedDestination.blockEditAllowed && !policy.claimedDestination.bypassProtection)
     B.lookAt(s.actors.CarryB, { x: -2, y: 65.5, z: 3.5 })
     await ticks(2)
@@ -528,11 +556,108 @@ async function actualFtbClaims () {
     B.command('ftbteams party join CarryTest')
     s = await until(v => v.ftb.players.CarryB.claimedDestination.actorMember && v.ftb.players.CarryB.claimedDestination.blockEditAllowed, 'real invite and party join changes member rights', 12000)
     check('member positive control retains normal protection settings', !s.ftb.players.CarryB.claimedDestination.bypassProtection)
+    check('normal party membership authorizes the claim predicate', s.ftb.players.CarryB.destinationHasAuthorizedClaim)
     B.lookAt(s.actors.CarryB, { x: 0.5, y: 65, z: 3.5 })
     B.clickBlock({ x: 0, y: 64, z: 3 }, 1, { x: 0.5, y: 1, z: 0.5 })
     s = await until(v => v.claimedDestination.block === 'minecraft:chest' && !v.actors.CarryB.heldBlock, 'authorized member places its retained chest')
     check('same filled chest survives denied-then-authorized placement', s.claimedDestination.fingerprint === s.expectedChest && s.outsideSource.block === 'minecraft:air')
     report.actualClaimMember = s.ftb.players.CarryB.claimedDestination
+  })
+  report.thirdPartyClaimModsTested = report.tests.every(test => test.status === 'passed')
+  report.ftbProtocolState = Object.fromEntries(Object.values(actors).map(actor => [actor.name, actor.client.ftbState]))
+}
+
+async function resumeHeldChest (initial) {
+  await run('held-chest-real-server-restart-and-placement', async () => {
+    const checkpoint = JSON.parse(fs.readFileSync(path.join(evidence, 'restart-checkpoint.json'), 'utf8'))
+    check('server boot identity changed across normal process restart', initial.serverSessionId !== checkpoint.serverSessionId,
+      { before: checkpoint.serverSessionId, after: initial.serverSessionId })
+    check('the same TCP player rejoined with saved identity', initial.actors.CarryA.uuid === checkpoint.playerUuid)
+    check('custody survived restart without recreating the source', initial.actors.CarryA.heldBlock && initial.source.block === 'minecraft:air' && initial.destination.block === 'minecraft:air')
+    check('the player inventory loaded its saved glove', initial.actors.CarryA.inventory[0].item === 'carryeverything:carry_glove')
+    A.select(0)
+    let s = await attemptPlace()
+    check('rejoined player places the held chest through normal packet', s.destination.block === 'minecraft:chest' && !s.actors.CarryA.heldBlock)
+    check('restart preserves the exact original filled chest once', s.destination.fingerprint === checkpoint.expectedChest && s.source.block === 'minecraft:air',
+      { expected: checkpoint.expectedChest, actual: s.destination.fingerprint })
+    report.restartProof = {
+      completed: true, beforeSession: checkpoint.serverSessionId, afterSession: initial.serverSessionId,
+      playerUuid: checkpoint.playerUuid, expectedChest: checkpoint.expectedChest,
+      actualChest: s.destination.fingerprint, sourceAfter: s.source.block, heldAfter: s.actors.CarryA.heldBlock
+    }
+  })
+}
+
+async function actualOpacClaims () {
+  report.limitations = report.limitations.filter(line => !line.includes('third-party protection'))
+  report.limitations.push('The OPAC profile tests the actual installed Open Parties and Claims server with real protocol clients; its optional graphical/UI channel remains unadvertised and is not claimed as tested.')
+  await run('actual-opac-non-op-owner-and-unallied-source-controls', async () => {
+    await setup('block-chest')
+    let s = await state()
+    check('actual OPAC provider is present with a fresh unclaimed source', s.opac?.players.CarryB.source.ready && !s.opac.players.CarryB.source.claimed, { opac: s.opac })
+    B.command('oclaims claim')
+    s = await until(v => v.opac?.players.CarryB.source.claimed && v.opac.players.CarryB.source.owner === v.actors.CarryB.uuid, 'ordinary non-op player claims the source chunk', 12000)
+    const owner = s.opac.players.CarryB.source, stranger = s.opac.players.CarryA.source
+    check('owner has full access with all override modes off', owner.ready && owner.fullAccess && !owner.adminMode && !owner.moderatorMode, { owner })
+    check('unrelated operator has no claim access or override', stranger.ready && !stranger.fullAccess && !stranger.adminMode && !stranger.moderatorMode, { stranger })
+    check('claim predicate distinguishes real owner and stranger', s.opac.players.CarryB.sourceHasAuthorizedClaim && !s.opac.players.CarryA.sourceHasAuthorizedClaim)
+    await aimSource()
+    await ticks(12)
+    s = await state()
+    check('real OPAC denies stranger pickup without touching inventory', s.source.block === 'minecraft:chest' && s.source.fingerprint === s.expectedChest && !s.actors.CarryA.heldBlock)
+    check('OPAC negative did not use synthetic denial flags', Object.values(s.denials).every(count => count === 0))
+    await B.move(s.actors.CarryB, { x: 3.5, y: 65, z: 0.5 })
+    await acquireBlock(12000, B)
+    s = await attemptPlace(B)
+    check('non-op owner picks up and places exact chest inside own claim', s.source.block === 'minecraft:air' && s.destination.block === 'minecraft:chest' && s.destination.fingerprint === s.expectedChest && !s.actors.CarryB.heldBlock)
+    report.actualOpacProvider = { version: s.opac.version, owner, stranger }
+  })
+
+  await run('actual-opac-destination-denial-preserves-held-chest', async () => {
+    await setup('opac-outside')
+    let s = await state()
+    const policy = s.opac.players.CarryA
+    check('outside source is unclaimed with normal full access', policy.outsideSource.ready && !policy.outsideSource.claimed && policy.outsideSource.fullAccess && !policy.outsideHasAuthorizedClaim)
+    check('target is the other player claim with no overrides', policy.claimedDestination.claimed && !policy.claimedDestination.fullAccess && !policy.claimedDestination.adminMode && !policy.claimedDestination.moderatorMode)
+    A.lookAt(s.actors.CarryA, { x: -2, y: 65.5, z: 3.5 })
+    await ticks(2)
+    A.clickBlock({ x: -2, y: 65, z: 3 }, 4, { x: 0, y: 0.5, z: 0.5 })
+    s = await until(v => v.actors.CarryA.heldBlock && v.outsideSource.block === 'minecraft:air', 'normal pickup from unclaimed source', 12000)
+    await A.move(s.actors.CarryA, { x: -0.6, y: 65, z: 3.5 })
+    s = await state()
+    A.lookAt(s.actors.CarryA, { x: 0.5, y: 65, z: 3.5 })
+    await ticks(2)
+    A.clickBlock({ x: 0, y: 64, z: 3 }, 1, { x: 0.5, y: 1, z: 0.5 })
+    await ticks(8)
+    s = await state()
+    check('actual OPAC target protection leaves custody intact', s.claimedDestination.block === 'minecraft:air' && s.actors.CarryA.heldBlock && s.outsideSource.block === 'minecraft:air')
+    check('destination denial has no synthetic event cause', Object.values(s.denials).every(count => count === 0))
+    await A.move(s.actors.CarryA, { x: -3.5, y: 65, z: 3.5 })
+    s = await state()
+    A.lookAt(s.actors.CarryA, { x: -1.5, y: 65, z: 3.5 })
+    await ticks(2)
+    A.clickBlock({ x: -2, y: 64, z: 3 }, 1, { x: 0.5, y: 1, z: 0.5 })
+    s = await until(v => !v.actors.CarryA.heldBlock && v.outsideSource.block === 'minecraft:chest', 'retained cargo can be placed back on unclaimed ground')
+    check('the original chest payload survives denied destination then allowed retry', s.outsideSource.fingerprint === s.expectedChest && s.claimedDestination.block === 'minecraft:air')
+  })
+
+  await run('actual-opac-creative-spawner-protection-and-owner-control', async () => {
+    await setup('opac-spawner')
+    let s = await state()
+    await B.move(s.actors.CarryB, { x: 3.5, y: 65, z: 0.5 })
+    s = await state()
+    B.lookAt(s.actors.CarryB, { x: 2.5, y: 65, z: 0.5 })
+    B.clickBlock({ x: 2, y: 64, z: 0 }, 1, { x: 0.5, y: 1, z: 0.5 })
+    await until(v => v.source.block === 'minecraft:spawner', 'claim owner places real Creative spawner item')
+    await fixture('setup opac-spawner-configure')
+    await aimSource()
+    await ticks(12)
+    s = await state()
+    check('Creative stranger cannot lift a verified player spawner from another claim', !s.opac.players.CarryA.source.fullAccess && s.source.block === 'minecraft:spawner' && s.source.fingerprint === s.expectedSpawner && !s.actors.CarryA.heldBlock)
+    check('Creative negative used actual OPAC protection', Object.values(s.denials).every(count => count === 0))
+    await acquireBlock(5000, B)
+    s = await attemptPlace(B)
+    check('Creative owner moves the same ordinary spawner in own claim', s.destination.block === 'minecraft:spawner' && s.destination.fingerprint === s.expectedSpawner && s.source.block === 'minecraft:air' && !s.actors.CarryB.heldBlock)
   })
   report.thirdPartyClaimModsTested = report.tests.every(test => test.status === 'passed')
 }
@@ -542,13 +667,22 @@ async function main () {
   await Promise.all(Object.values(actors).map(actor => actor.connect()))
   await rcon.command('op CarryA')
   const initial = await state()
-  report.initialPlayers = initial.actors
+  if (restartResume) report.rejoinedPlayersAfterRestart = initial.actors
+  else report.initialPlayers = initial.actors
   report.realTcpClients = Object.keys(initial.actors).length
   if (Object.keys(initial.actors).length !== 4 || !Object.values(initial.actors).every(p => p.realPlayer)) {
     throw new Error('The harness did not establish four real ServerPlayers')
   }
   if (ftbMode) {
     await actualFtbClaims()
+    return
+  }
+  if (opacMode) {
+    await actualOpacClaims()
+    return
+  }
+  if (restartResume) {
+    await resumeHeldChest(initial)
     return
   }
 
@@ -565,7 +699,8 @@ async function main () {
     await optIn()
     s = await attach(A, 'CarryD')
     check('opted-in paired control attaches', s.actors.CarryD.carrier === s.actors.CarryA.uuid)
-    check('server sends passenger synchronization', Object.values(actors).some(a => a.mountPackets.some(p => p.passengers.includes(s.actors.CarryD.id))))
+    await until(v => Object.values(actors).every(a => a.mountPackets.some(p => p.passengers.includes(v.actors.CarryD.id))), 'all four clients receive passenger synchronization', 3000)
+    check('server sends passenger synchronization to all four connections', Object.values(actors).every(a => a.mountPackets.some(p => p.passengers.includes(s.actors.CarryD.id))))
   })
 
   await run('nested-head-shoulder-hands-and-scaled-geometry', async () => {
@@ -608,11 +743,16 @@ async function main () {
     B.select(1)
     B.lookAt(s.actors.CarryB, { x: s.minePosition.x + 0.5, y: s.minePosition.y + 0.5, z: s.minePosition.z + 0.5 })
     await ticks(3)
+    s = await state()
+    check('mining target and hand passenger have independent clearance', s.edgeCount === 3 && s.actors.CarryB.carried && s.actors.CarryC.carried && s.mine.block === 'minecraft:stone')
+    const destroyProgress = s.mine.destroyProgress
+    check('vanilla exposes finite reachable mining progress', Number.isFinite(destroyProgress) && destroyProgress > 0, { destroyProgress })
+    const miningTicks = Math.ceil(1 / destroyProgress) + 2
     B.send('block_dig', { status: 0, location: s.minePosition, face: 4, sequence: ++B.sequence })
-    await ticks(16)
+    await ticks(miningTicks)
     B.send('block_dig', { status: 2, location: s.minePosition, face: 4, sequence: ++B.sequence })
     s = await until(v => v.mine.block === 'minecraft:air', 'seated survival mining', 5000)
-    check('reachable block breaks through dig packets', s.actors.CarryB.carried && s.actors.CarryC.carried)
+    check('reachable block breaks through dig packets', s.actors.CarryB.carried && s.actors.CarryC.carried, { miningTicks, destroyProgress })
   })
 
   await run('modded-fixture-and-protection-cancelled-entity', async () => {
@@ -662,6 +802,27 @@ async function main () {
     await A.move(s.actors.CarryA, { x: 7, y: 65, z: 0.5 })
     s = await state()
     check('root can continue after safe drop', s.actors.CarryA.x > 6)
+  })
+
+  await run('crouch-clearance-rollback-preserves-pose-and-branch', async () => {
+    await setup('crouch-clearance')
+    A.send('entity_action', { entityId: A.id, actionId: 'start_sneaking', jumpBoost: 0 })
+    let s = await until(v => v.actors.CarryA.pose === 'CROUCHING' && v.actors.CarryA.shift, 'normal crouch input')
+    await A.move(s.actors.CarryA, { x: 0.5, y: 65, z: 0.5 })
+    await attach(A, 'crouch-rider', 'hand')
+    s = await state()
+    check('crouching carrier and hand passenger fit low ceiling', s.actors.CarryA.height <= 1.5 && s.actors.CarryA.clear && s.fixtures['crouch-rider'].clear)
+    await A.move(s.actors.CarryA, { x: 2.5, y: 65, z: 0.5 })
+    s = await state()
+    check('passenger clearance stops root before its own body reaches wall', s.actors.CarryA.x < 2.2 && s.actors.CarryA.x > 1)
+    check('rollback preserves crouch and live hand branch', s.actors.CarryA.pose === 'CROUCHING' && s.actors.CarryA.shift && s.edgeCount === 1 && s.fixtures['crouch-rider'].carried)
+    check('both bodies remain clear and healthy after correction', s.actors.CarryA.clear && s.fixtures['crouch-rider'].clear && s.actors.CarryA.health >= 20)
+    A.command('carry drop all')
+    s = await until(v => v.edgeCount === 0 && v.liveSeatEntities === 0, 'drop clears low-ceiling hand seat')
+    await A.move(s.actors.CarryA, { x: -2.5, y: 65, z: 0.5 })
+    A.send('entity_action', { entityId: A.id, actionId: 'stop_sneaking', jumpBoost: 0 })
+    s = await until(v => v.actors.CarryA.pose === 'STANDING' && !v.actors.CarryA.shift, 'player stands normally after leaving ceiling')
+    check('player is not stuck in a pose after drop', s.actors.CarryA.clear && s.actors.CarryA.health >= 20)
   })
 
   await run('normal-sneak-dismount-and-command-drop', async () => {
@@ -728,13 +889,28 @@ async function main () {
 
   await run('blocked-member-travel-keeps-tree-safe', async () => {
     let s = await tree('portal-blocked', false)
+    const identities = ['CarryA', 'CarryB', 'CarryC'].map(name => s.actors[name].uuid)
     await A.move(s.actors.CarryA, { x: 12.5, y: 65, z: 0.5 })
     s = await until(v => v.denials.travel > 0, 'member travel event reaches denying protection', 25000)
     await ticks(20)
     s = await state()
     check('blocked member prevents a split across dimensions', ['CarryA', 'CarryB', 'CarryC'].every(n => s.actors[n].dimension === 'minecraft:overworld'))
-    check('blocked attempt leaves a valid safe tree', s.edgeCount === 2 && s.liveSeatEntities === 2 && ['CarryA', 'CarryB', 'CarryC'].every(n => s.actors[n].clear && s.actors[n].alive))
+    check('preflight denial safely grounds the affected tree', s.edgeCount === 0 && s.liveSeatEntities === 0 && ['CarryA', 'CarryB', 'CarryC'].every(n => s.actors[n].safeGround && !s.actors[n].passenger && s.actors[n].alive))
+    check('preflight denial preserves all original identities', ['CarryA', 'CarryB', 'CarryC'].every((n, i) => s.actors[n].uuid === identities[i]))
     await fixture('deny travel false')
+  })
+
+  await run('late-member-travel-veto-rolls-back-partial-transfer', async () => {
+    let s = await tree('portal-late-veto', false)
+    const identities = ['CarryA', 'CarryB', 'CarryC'].map(name => s.actors[name].uuid)
+    const beforeRespawns = { A: A.respawns, B: B.respawns, C: C.respawns }
+    await A.move(s.actors.CarryA, { x: 12.5, y: 65, z: 0.5 })
+    s = await until(v => v.denials.travel === 1 && v.memberNetherTravelAttempts === 2, 'actual second member travel event is vetoed', 25000)
+    s = await until(v => v.edgeCount === 0 && v.liveSeatEntities === 0 && ['CarryA', 'CarryB', 'CarryC'].every(n => v.actors[n].dimension === 'minecraft:overworld' && v.actors[n].safeGround && !v.actors[n].passenger), 'partial trip rolls back and grounds all original members')
+    check('root actually entered and returned across dimensions', A.respawns - beforeRespawns.A >= 2)
+    check('earlier passenger actually entered and returned', B.respawns - beforeRespawns.B >= 2)
+    check('vetoed passenger never left source dimension', C.respawns === beforeRespawns.C)
+    check('rollback leaves all original players alive without duplicate seats', ['CarryA', 'CarryB', 'CarryC'].every((n, i) => s.actors[n].uuid === identities[i] && s.actors[n].alive && s.actors[n].health >= 20) && Object.keys(s.actors).length === 4)
   })
 
   await run('filled-chest-survival-pickup-and-exact-placement', async () => {
@@ -749,6 +925,7 @@ async function main () {
   for (const [stage, denial] of [['block-denied', 'pickup'], ['block-break-denied', 'break']]) {
     await run(stage + '-with-allowed-paired-control', async () => {
       await setup(stage)
+      check('protection negative starts without old custody', !(await state()).actors.CarryA.heldBlock)
       await aimSource()
       await ticks(12)
       let s = await state()
@@ -757,6 +934,8 @@ async function main () {
       await fixture('deny ' + denial + ' false')
       s = await acquireBlock()
       check('allowed paired control reaches actual custody', s.actors.CarryA.heldBlock && s.source.block === 'minecraft:air')
+      s = await attemptPlace()
+      check('paired control finishes with exact chest placement and empty custody', s.destination.block === 'minecraft:chest' && s.destination.fingerprint === s.expectedChest && !s.actors.CarryA.heldBlock)
     })
   }
 
@@ -793,14 +972,19 @@ async function main () {
     const duration = Date.now() - before
     check('correct tool requires substantive mining time', duration >= 7000, { durationMs: duration })
     check('correct tool eventually acquires obsidian', s.actors.CarryA.heldBlock && s.source.block === 'minecraft:air')
+    s = await attemptPlace()
+    check('obsidian acquisition finishes with placement and empty custody', s.destination.block === 'minecraft:obsidian' && !s.actors.CarryA.heldBlock)
   })
 
   await run('unproven-spawner-denied-even-in-creative', async () => {
     await setup('block-unknown-spawner')
+    check('unproven spawner negative starts without previous cargo', !(await state()).actors.CarryA.heldBlock)
+    const feedbackStart = A.actionBars.length
     await aimSource()
     await ticks(12)
     const s = await state()
     check('unproven/generated fixture spawner fails closed', s.source.block === 'minecraft:spawner' && !s.actors.CarryA.heldBlock)
+    check('denial specifically requires verified player placement', A.actionBars.slice(feedbackStart).some(text => text.includes('Only verified player-placed ordinary spawners')), { feedback: A.actionBars.slice(feedbackStart) })
   })
 
   await run('player-placed-spawner-creative-gate-and-exact-payload', async () => {
@@ -837,6 +1021,10 @@ async function main () {
     let s = await setup('stress')
     const ids = s.stressEntities
     check('102 actual registered fixture mobs exist', ids.length === 102 && s.liveStressEntities === 102)
+    await ticks(120)
+    s = await state()
+    const serverBaseline = s.serverMetrics
+    check('whole-server baseline is sampled with the same idle mob population', serverBaseline.sampleTicks > 0 && s.edgeCount === 0, { serverBaseline })
     for (let i = 99; i >= 0; i--) {
       A.command('carry seatmob ' + ids[i] + ' ' + ids[i + 1] + ' head')
       await ticks(2)
@@ -860,11 +1048,29 @@ async function main () {
     s = await state()
     check('live carry ticking measured over sustained interval', s.metrics.measuredTicks >= 150 && s.metrics.activeEdges === 100, { metrics: s.metrics })
     check('mean carry work stays below one 20 TPS tick budget', s.metrics.meanTickMicros < 50000, { metrics: s.metrics })
-    report.liveEntityStress = { carried: 100, totalFixtureMobs: 102, realPlayerConnections: 4, metrics: s.metrics }
+    check('whole-server timings are observed during sustained 100-entity carry', s.serverMetrics.sampleTicks > 0, { serverMetrics: s.serverMetrics })
+    report.liveEntityStress = { carried: 100, totalFixtureMobs: 102, realPlayerConnections: 4, metrics: s.metrics, wholeServerBaseline: serverBaseline, wholeServerCarrying: s.serverMetrics }
     await setup('reset')
     s = await until(v => v.edgeCount === 0 && v.liveSeatEntities === 0, 'stress cleanup removes every carry seat')
     check('stress cleanup preserves the four connected players', Object.keys(s.actors).length === 4)
   })
+
+  // Preserve this world and custody journal after every other standalone test.
+  // The Python launcher performs an ordinary server stop and a fresh process
+  // launch. The resume phase reconnects without calling fixture setup/reset.
+  if (report.tests.every(test => test.status === 'passed')) {
+    await run('held-chest-persisted-before-normal-restart', async () => {
+      await setup('block-chest')
+      const s = await acquireBlock()
+      check('restart checkpoint owns exactly one removed filled chest', s.actors.CarryA.heldBlock && s.source.block === 'minecraft:air' && s.destination.block === 'minecraft:air')
+      const checkpoint = {
+        serverSessionId: s.serverSessionId, playerUuid: s.actors.CarryA.uuid,
+        expectedChest: s.expectedChest, created: new Date().toISOString()
+      }
+      fs.writeFileSync(path.join(evidence, 'restart-checkpoint.json'), JSON.stringify(checkpoint, null, 2))
+      report.restartProof = { completed: false, checkpoint }
+    })
+  }
 }
 
 ;(async () => {
@@ -883,6 +1089,7 @@ async function main () {
     report.finished = new Date().toISOString()
     report.sentPackets = sentPackets
     report.receivedPackets = receivedPackets
+    if (ftbMode) report.ftbProtocolState = Object.fromEntries(Object.values(actors).map(actor => [actor.name, actor.client?.ftbState || null]))
     report.status = report.fatalError || report.tests.some(test => test.status !== 'passed') ? 'failed' : 'passed'
     report.coverage = { passed: report.tests.filter(test => test.status === 'passed').length, failed: report.tests.filter(test => test.status === 'failed').length }
     fs.writeFileSync(path.join(evidence, 'report.json'), JSON.stringify(report, null, 2))

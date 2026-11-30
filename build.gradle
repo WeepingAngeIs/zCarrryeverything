@@ -8,7 +8,7 @@ group = 'dev.anya.carryeverything'
 base { archivesName = 'carryeverything' }
 java { toolchain.languageVersion = JavaLanguageVersion.of(21); withSourcesJar() }
 repositories { mavenCentral() }
-if (project.hasProperty('carryonTest')) {
+if (project.hasProperty('carryonTest') || project.hasProperty('opacTest')) {
     repositories { maven { url = 'https://api.modrinth.com/maven'; content { includeGroup 'maven.modrinth' } } }
 }
 if (project.hasProperty('ftbTest')) {
@@ -57,6 +57,52 @@ neoForge {
             systemProperty 'carryeverything.test', 'true'
             systemProperty 'carryeverything.ci', 'true'
         }
+        clientProbeServer {
+            server()
+            sourceSet = sourceSets.gametest
+            gameDirectory = file('build/client-probe-server')
+            programArgument '--nogui'
+            systemProperty 'carryeverything.test', 'true'
+            systemProperty 'carryeverything.ci', 'true'
+            jvmArgument '-Xms256M'
+            jvmArgument '-Xmx1536M'
+        }
+        clientProbeA {
+            client()
+            sourceSet = sourceSets.gametest
+            gameDirectory = file('build/client-probe-a')
+            programArgument '--username'
+            programArgument 'CarryA'
+            programArgument '--quickPlayMultiplayer'
+            programArgument '127.0.0.1:25565'
+            programArgument '--width'
+            programArgument '800'
+            programArgument '--height'
+            programArgument '600'
+            systemProperty 'carryeverything.clientProbe', 'true'
+            systemProperty 'carryeverything.ci', 'true'
+            systemProperty 'carryeverything.clientProbeControlDir', file('build/client-evidence/control/CarryA').absolutePath
+            jvmArgument '-Xms256M'
+            jvmArgument '-Xmx1536M'
+        }
+        clientProbeB {
+            client()
+            sourceSet = sourceSets.gametest
+            gameDirectory = file('build/client-probe-b')
+            programArgument '--username'
+            programArgument 'CarryB'
+            programArgument '--quickPlayMultiplayer'
+            programArgument '127.0.0.1:25565'
+            programArgument '--width'
+            programArgument '800'
+            programArgument '--height'
+            programArgument '600'
+            systemProperty 'carryeverything.clientProbe', 'true'
+            systemProperty 'carryeverything.ci', 'true'
+            systemProperty 'carryeverything.clientProbeControlDir', file('build/client-evidence/control/CarryB').absolutePath
+            jvmArgument '-Xms256M'
+            jvmArgument '-Xmx1536M'
+        }
         configureEach { logLevel = org.slf4j.event.Level.INFO }
     }
 }
@@ -66,6 +112,7 @@ dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     if (project.hasProperty('carryonTest')) gametestRuntimeOnly 'maven.modrinth:joEfVgkn:PV8oLZ1q'
+    if (project.hasProperty('opacTest')) gametestRuntimeOnly 'maven.modrinth:gF3BGWvG:neoforge-1.21.1-0.34.1'
     if (project.hasProperty('ftbTest')) {
         gametestRuntimeOnly 'dev.ftb.mods:ftb-chunks-neoforge:2101.1.24'
         gametestRuntimeOnly 'dev.ftb.mods:ftb-library-neoforge:2101.1.39'

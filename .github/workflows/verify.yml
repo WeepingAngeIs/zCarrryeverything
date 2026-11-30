@@ -28,6 +28,8 @@ jobs:
           mkdir -p build/api-evidence
           javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.world.entity.Entity > build/api-evidence/Entity.javap.txt
           javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.server.network.ServerGamePacketListenerImpl > build/api-evidence/ServerGamePacketListenerImpl.javap.txt
+          javap -p -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.client.Minecraft net.minecraft.client.gui.screens.ConnectScreen net.minecraft.client.multiplayer.resolver.ServerAddress net.minecraft.client.multiplayer.ServerData net.minecraft.client.multiplayer.MultiPlayerGameMode net.minecraft.client.player.LocalPlayer net.minecraft.client.multiplayer.ClientPacketListener net.minecraft.client.KeyMapping net.minecraft.client.Screenshot > build/api-evidence/ClientApi.javap.txt
+          javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.client.main.Main net.minecraft.client.quickplay.QuickPlay > build/api-evidence/ClientLaunch.javap.txt
           javap -p -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.world.level.CollisionGetter net.minecraft.world.level.EntityGetter net.minecraft.world.phys.shapes.Shapes > build/api-evidence/CollisionApi.javap.txt
       - name: Server gameplay tests
         run: ./gradlew --no-daemon runGameTestServer
@@ -51,7 +53,7 @@ jobs:
               with zipfile.ZipFile(p) as z:
                   bad=z.testzip()
                   if bad: raise SystemExit(f'corrupt entry: {bad}')
-                  if any('carryeverything_test' in n or '/gametest/' in n for n in z.namelist()):
+                  if any('carryeverything_test' in n or '/gametest/' in n or n.startswith('dev/anya/carryeverything/test/') for n in z.namelist()):
                       raise SystemExit('test harness leaked into deliverable')
                   rows.append({'file':p.name,'bytes':p.stat().st_size,'entries':len(z.namelist())})
           pathlib.Path('build/evidence/provenance.json').write_text(json.dumps({'commit':os.environ['GITHUB_SHA'],'run_id':os.environ['GITHUB_RUN_ID'],'runner':'ubuntu-24.04 standard GitHub-hosted','artifacts':rows},indent=2))
@@ -80,13 +82,47 @@ jobs:
             build/libs/carryeverything-*.jar
             build/evidence/SHA256SUMS.txt
             build/evidence/provenance.json
+  rendered_clients:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare software-rendered client display
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 mesa-utils libasound2t64
+      - name: Two actual NeoForge clients
+        env:
+          LIBGL_ALWAYS_SOFTWARE: 'true'
+          GALLIUM_DRIVER: llvmpipe
+          ALSOFT_DRIVERS: 'null'
+        run: xvfb-run -a -s '-screen 0 1600x900x24' python3 ci/client_probe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: carryeverything-rendered-clients-${{ github.run_id }}
+          if-no-files-found: warn
+          path: |
+            build/client-evidence/
+            build/client-probe-server/logs/
+            build/client-probe-a/logs/
+            build/client-probe-b/logs/
+            build/client-probe-a/screenshots/
+            build/client-probe-b/screenshots/
   compatibility:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        profile: [carryonTest, ftbTest]
+        profile: [carryonTest, ftbTest, opacTest]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -99,13 +135,14 @@ jobs:
       - name: Actual optional mod server entry tests
         run: ./gradlew --no-daemon -P${{ matrix.profile }} runGameTestServer
       - uses: actions/setup-node@v4
-        if: matrix.profile == 'ftbTest'
+        if: matrix.profile != 'carryonTest'
         with:
           node-version: '22'
-      - name: Real connected-player FTB claim controls
-        if: matrix.profile == 'ftbTest'
+      - name: Real connected-player claim controls
+        if: matrix.profile != 'carryonTest'
         env:
-          CARRY_TEST_FTB: 'true'
+          CARRY_TEST_FTB: ${{ matrix.profile == 'ftbTest' }}
+          CARRY_TEST_OPAC: ${{ matrix.profile == 'opacTest' }}
         run: |
           npm --prefix ci install --ignore-scripts --no-audit --no-fund
           bash ci/run-network-tests.sh

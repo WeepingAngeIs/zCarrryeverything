@@ -58,6 +58,8 @@ Entity tags: `carryeverything:allowed_entities`, `carryeverything:denied_entitie
 Block tags: `carryeverything:allowed_blocks`, `carryeverything:denied_blocks`, `carryeverything:protected_blocks`.
 Hard protection always wins over allow entries. Unknown claim providers require a verified adapter. Optional autonomous mob behavior is bounded and disabled by default; it never automatically picks up players or owned creatures and remains disabled in worlds with claim providers until a mob-policy adapter is available.
 
+Optional public-API bridges cover [FTB Chunks](docs/ftb-claims.md) and [Open Parties and Claims](docs/opac-claims.md). Each retains the provider's actual permissions; a loaded incompatible provider remains blocked. The final run's compatibility evidence identifies the exact versions exercised.
+
 ## Carry On coexistence
 
 Carry Everything works independently. The dedicated glove separates new pickup from Carry On's empty-hand controls; the optional adapter prevents mixed cargo and overlapping trees. Existing Carry On cargo must be placed before starting a Carry Everything carry. See the exact source pin and runtime validation boundary in [Carry On compatibility](docs/carryon-compatibility.md).

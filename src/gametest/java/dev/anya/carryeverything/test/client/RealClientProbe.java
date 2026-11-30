@@ -1,0 +1,378 @@
+package dev.anya.carryeverything.test.client;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.util.UUID;
+import net.minecraft.client.CameraType;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.ModList;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
+
+/**
+ * Actions-only control of actual, rendering NeoForge clients in an isolated local
+ * fixture world. This test source set is never included in the deliverable JAR.
+ * The launcher uses Minecraft's native --quickPlayMultiplayer login. Gameplay
+ * actions below use ordinary key mappings, client game mode methods and commands;
+ * this class cannot call the server carry manager or change authoritative state.
+ */
+@EventBusSubscriber(modid = "carryeverything_test", value = Dist.CLIENT)
+public final class RealClientProbe {
+    private static final Gson JSON = new Gson();
+    private static final boolean ENABLED = Boolean.getBoolean("carryeverything.clientProbe")
+            && Boolean.getBoolean("carryeverything.ci")
+            && "true".equals(System.getenv("GITHUB_ACTIONS"));
+    private static Path control;
+    private static long ticks, frames, completed;
+    private static String lastId = "", fatal;
+    private static JsonObject active;
+    private static int remaining;
+    private static BlockPos mining;
+    private static Direction miningFace;
+    private static boolean screenshotPending;
+    private static boolean aimedActionPending;
+
+    private RealClientProbe() {}
+
+    @SubscribeEvent
+    public static void beforeTick(ClientTickEvent.Pre event) {
+        if (!ENABLED || active == null || fatal != null) return;
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.player == null) return;
+        if (operation().equals("walk")) {
+            minecraft.options.keyUp.setDown(flag(active, "forward"));
+            minecraft.options.keyDown.setDown(flag(active, "back"));
+            minecraft.options.keyLeft.setDown(flag(active, "left"));
+            minecraft.options.keyRight.setDown(flag(active, "right"));
+            minecraft.options.keyJump.setDown(flag(active, "jump"));
+            minecraft.options.keyShift.setDown(flag(active, "sneak"));
+            minecraft.options.keySprint.setDown(flag(active, "sprint"));
+        } else if (operation().equals("use_item")) minecraft.options.keyUse.setDown(true);
+    }
+
+    @SubscribeEvent
+    public static void afterFrame(RenderFrameEvent.Post event) {
+        if (ENABLED) frames++;
+    }
+
+    @SubscribeEvent
+    public static void afterTick(ClientTickEvent.Post event) {
+        if (!ENABLED) return;
+        ticks++;
+        Minecraft minecraft = Minecraft.getInstance();
+        try {
+            initialize();
+            if (fatal != null) {
+                if (ticks % 20 == 0) writeState(minecraft);
+                return;
+            }
+            if (active != null) advance(minecraft);
+            else readCommand(minecraft);
+            if (ticks % 5 == 0) writeState(minecraft);
+        } catch (Exception error) {
+            releaseKeys(minecraft);
+            if (active != null) {
+                try { finish(minecraft, error.toString()); }
+                catch (IOException writeError) { error.addSuppressed(writeError); }
+            }
+            fatal = error.toString();
+            System.err.println("CARRY_CLIENT_FAILURE " + fatal);
+            error.printStackTrace();
+            try { if (control != null) writeState(minecraft); }
+            catch (IOException writeError) { writeError.printStackTrace(); }
+        }
+    }
+
+    private static void initialize() throws IOException {
+        if (control != null) return;
+        String configured = System.getProperty("carryeverything.clientProbeControlDir", "");
+        String workspace = System.getenv("GITHUB_WORKSPACE");
+        if (configured.isBlank() || workspace == null) throw new IllegalStateException("Missing Actions probe paths");
+        Path allowed = Path.of(workspace).toAbsolutePath().normalize().resolve("build/client-evidence/control");
+        Path requested = Path.of(configured).toAbsolutePath().normalize();
+        if (!requested.startsWith(allowed) || requested.equals(allowed)) {
+            throw new IllegalStateException("Client controls must stay in the isolated build evidence directory");
+        }
+        Files.createDirectories(requested);
+        control = requested;
+    }
+
+    private static void readCommand(Minecraft minecraft) throws IOException {
+        Path command = control.resolve("command.json");
+        if (!Files.isRegularFile(command)) return;
+        JsonObject next = JsonParser.parseString(Files.readString(command, StandardCharsets.UTF_8)).getAsJsonObject();
+        String id = next.get("id").getAsString();
+        if (!id.matches("[0-9]{5}")) throw new IllegalArgumentException("Invalid command id");
+        if (id.equals(lastId)) return;
+        lastId = id;
+        active = next;
+        remaining = integer(next, "ticks", 3);
+        if (remaining < 1 || remaining > 600) throw new IllegalArgumentException("Command duration is outside 1..600 ticks");
+        trace("command", next);
+        String operation = operation();
+        if (operation.equals("snapshot")) { finish(minecraft, null); return; }
+        if (operation.equals("quit")) {
+            finish(minecraft, null);
+            minecraft.stop();
+            return;
+        }
+        if (minecraft.player == null || minecraft.level == null || minecraft.gameMode == null
+                || minecraft.getConnection() == null) throw new IllegalStateException("Client is not in a world");
+        switch (operation) {
+            case "wait" -> { }
+            case "command" -> {
+                String text = next.get("text").getAsString();
+                if (text.startsWith("/") || text.length() > 256) throw new IllegalArgumentException("Use a plain bounded command without slash");
+                minecraft.getConnection().sendCommand(text);
+            }
+            case "look" -> {
+                minecraft.player.setYRot(number(next, "yaw", minecraft.player.getYRot()));
+                minecraft.player.setXRot(Math.max(-90, Math.min(90, number(next, "pitch", minecraft.player.getXRot()))));
+            }
+            case "walk" -> {
+                if (minecraft.screen != null) throw new IllegalStateException("A screen is blocking ordinary movement: " + minecraft.screen.getClass().getName());
+                minecraft.player.setYRot(number(next, "yaw", minecraft.player.getYRot()));
+                minecraft.player.setXRot(number(next, "pitch", minecraft.player.getXRot()));
+            }
+            case "select" -> {
+                int slot = integer(next, "slot", 0);
+                if (slot < 0 || slot > 8) throw new IllegalArgumentException("Hotbar slot outside 0..8");
+                minecraft.player.getInventory().selected = slot;
+            }
+            case "interact" -> {
+                Entity target = target(minecraft, next.get("target").getAsString());
+                aim(minecraft, target.getBoundingBox().getCenter());
+                aimedActionPending = true;
+            }
+            case "use_block" -> {
+                BlockPos position = position(next);
+                Direction face = face(next);
+                Vec3 hit = Vec3.atCenterOf(position).add(face.getStepX() * 0.5, face.getStepY() * 0.5, face.getStepZ() * 0.5);
+                aim(minecraft, hit);
+                aimedActionPending = true;
+            }
+            case "mine_block" -> {
+                mining = position(next);
+                miningFace = face(next);
+                aim(minecraft, Vec3.atCenterOf(mining));
+                aimedActionPending = true;
+            }
+            case "use_item" -> {
+                minecraft.options.keyUse.setDown(true);
+                var result = minecraft.gameMode.useItem(minecraft.player, hand(next));
+                active.addProperty("localResult", result.toString());
+            }
+            case "inventory_open" -> minecraft.setScreen(new InventoryScreen(minecraft.player));
+            case "inventory_click" -> minecraft.gameMode.handleInventoryMouseClick(
+                    minecraft.player.containerMenu.containerId, integer(next, "slot", 0), integer(next, "button", 0),
+                    ClickType.valueOf(next.has("clickType") ? next.get("clickType").getAsString() : "PICKUP"), minecraft.player);
+            case "inventory_close" -> minecraft.player.closeContainer();
+            case "camera" -> minecraft.options.setCameraType(CameraType.valueOf(next.get("mode").getAsString()));
+            case "screenshot" -> {
+                String filename = next.get("file").getAsString();
+                if (!filename.matches("[A-Za-z0-9_-]{1,64}\\.png")) throw new IllegalArgumentException("Invalid screenshot filename");
+                screenshotPending = true;
+                Screenshot.grab(minecraft.gameDirectory, filename, minecraft.getMainRenderTarget(), result -> minecraft.execute(() -> {
+                    try {
+                        if (active != null && operation().equals("screenshot")) {
+                            active.addProperty("screenshotMessage", result.getString());
+                            active.addProperty("screenshot", minecraft.gameDirectory.toPath().resolve("screenshots").resolve(filename).toString());
+                            screenshotPending = false;
+                            finish(minecraft, null);
+                        }
+                    } catch (IOException error) { fatal = error.toString(); }
+                }));
+            }
+            case "disconnect" -> {
+                minecraft.getConnection().getConnection().disconnect(Component.literal("Carry Everything CI requested disconnect"));
+            }
+            default -> throw new IllegalArgumentException("Unknown probe action " + operation);
+        }
+    }
+
+    private static void advance(Minecraft minecraft) throws IOException {
+        if (screenshotPending) {
+            if (--remaining <= -200) throw new IllegalStateException("Screenshot write timed out");
+            return;
+        }
+        if (aimedActionPending) {
+            // The previous Post tick changed only normal local look state. A full
+            // client tick has now sent its ordinary look update before this action.
+            if (minecraft.player == null || minecraft.gameMode == null || minecraft.level == null) {
+                throw new IllegalStateException("Disconnected before the aimed gameplay action");
+            }
+            switch (operation()) {
+                case "interact" -> {
+                    Entity target = target(minecraft, active.get("target").getAsString());
+                    var result = minecraft.gameMode.interact(minecraft.player, target, hand(active));
+                    active.addProperty("localResult", result.toString());
+                    minecraft.player.swing(hand(active));
+                }
+                case "use_block" -> {
+                    BlockPos position = position(active);
+                    Direction face = face(active);
+                    Vec3 hit = Vec3.atCenterOf(position).add(face.getStepX() * 0.5, face.getStepY() * 0.5, face.getStepZ() * 0.5);
+                    var result = minecraft.gameMode.useItemOn(minecraft.player, hand(active), new BlockHitResult(hit, face, position, false));
+                    active.addProperty("localResult", result.toString());
+                    minecraft.player.swing(hand(active));
+                }
+                case "mine_block" -> active.addProperty("startResult", minecraft.gameMode.startDestroyBlock(mining, miningFace));
+                default -> throw new IllegalStateException("Unexpected deferred gameplay action");
+            }
+            aimedActionPending = false;
+            return;
+        }
+        if (mining != null) {
+            if (minecraft.level == null || minecraft.gameMode == null) throw new IllegalStateException("Disconnected while mining");
+            if (minecraft.level.getBlockState(mining).isAir()) {
+                active.addProperty("clientObservedAir", true);
+                finish(minecraft, null);
+                return;
+            }
+            minecraft.gameMode.continueDestroyBlock(mining, miningFace);
+            minecraft.player.swing(InteractionHand.MAIN_HAND);
+        }
+        if (--remaining <= 0) finish(minecraft, null);
+    }
+
+    private static void finish(Minecraft minecraft, String failure) throws IOException {
+        if (active == null) return;
+        JsonObject result = new JsonObject();
+        result.addProperty("id", lastId);
+        result.addProperty("ok", failure == null);
+        if (failure != null) result.addProperty("error", failure);
+        result.add("command", active.deepCopy());
+        releaseKeys(minecraft);
+        if (mining != null && minecraft.gameMode != null) minecraft.gameMode.stopDestroyBlock();
+        if (operation().equals("use_item") && minecraft.gameMode != null && minecraft.player != null) {
+            minecraft.gameMode.releaseUsingItem(minecraft.player);
+        }
+        result.add("state", state(minecraft));
+        writeJson(control.resolve(lastId + ".result.json"), result);
+        trace("result", result);
+        completed++;
+        active = null;
+        mining = null;
+        miningFace = null;
+        screenshotPending = false;
+        aimedActionPending = false;
+    }
+
+    private static void releaseKeys(Minecraft minecraft) {
+        minecraft.options.keyUp.setDown(false);
+        minecraft.options.keyDown.setDown(false);
+        minecraft.options.keyLeft.setDown(false);
+        minecraft.options.keyRight.setDown(false);
+        minecraft.options.keyJump.setDown(false);
+        minecraft.options.keyShift.setDown(false);
+        minecraft.options.keySprint.setDown(false);
+        minecraft.options.keyUse.setDown(false);
+        minecraft.options.keyAttack.setDown(false);
+    }
+
+    private static JsonObject state(Minecraft minecraft) {
+        JsonObject result = new JsonObject();
+        result.addProperty("ticks", ticks);
+        result.addProperty("renderedFrames", frames);
+        result.addProperty("completedCommands", completed);
+        result.addProperty("wallMillis", System.currentTimeMillis());
+        result.addProperty("username", minecraft.getUser().getName());
+        result.addProperty("screen", minecraft.screen == null ? null : minecraft.screen.getClass().getName());
+        result.addProperty("connected", minecraft.player != null && minecraft.level != null && minecraft.getConnection() != null);
+        result.addProperty("fatal", fatal);
+        JsonObject mods = new JsonObject();
+        for (String id : new String[]{"minecraft", "neoforge", "carryeverything", "carryeverything_test", "carryon", "ftbchunks", "ftbteams", "ftblibrary", "architectury"}) {
+            ModList.get().getModContainerById(id).ifPresent(mod -> mods.addProperty(id, mod.getModInfo().getVersion().toString()));
+        }
+        result.add("mods", mods);
+        if (minecraft.player != null) {
+            result.addProperty("uuid", minecraft.player.getStringUUID());
+            result.addProperty("x", minecraft.player.getX()); result.addProperty("y", minecraft.player.getY()); result.addProperty("z", minecraft.player.getZ());
+            result.addProperty("yaw", minecraft.player.getYRot()); result.addProperty("pitch", minecraft.player.getXRot());
+            result.addProperty("pose", minecraft.player.getPose().name());
+            result.addProperty("shift", minecraft.player.isShiftKeyDown());
+            result.addProperty("onGround", minecraft.player.onGround());
+            result.addProperty("selected", minecraft.player.getInventory().selected);
+            result.addProperty("food", minecraft.player.getFoodData().getFoodLevel());
+            result.addProperty("health", minecraft.player.getHealth());
+            result.addProperty("mainItem", BuiltInRegistries.ITEM.getKey(minecraft.player.getMainHandItem().getItem()).toString());
+            Entity vehicle = minecraft.player.getVehicle();
+            result.addProperty("vehicle", vehicle == null ? null : vehicle.getStringUUID());
+            result.addProperty("vehicleType", vehicle == null ? null : BuiltInRegistries.ENTITY_TYPE.getKey(vehicle.getType()).toString());
+        }
+        if (minecraft.level != null) {
+            result.addProperty("dimension", minecraft.level.dimension().location().toString());
+            JsonArray players = new JsonArray();
+            minecraft.level.players().forEach(player -> {
+                JsonObject entry = new JsonObject();
+                entry.addProperty("name", player.getGameProfile().getName());
+                entry.addProperty("uuid", player.getStringUUID());
+                entry.addProperty("x", player.getX()); entry.addProperty("y", player.getY()); entry.addProperty("z", player.getZ());
+                players.add(entry);
+            });
+            result.add("players", players);
+        }
+        return result;
+    }
+
+    private static void writeState(Minecraft minecraft) throws IOException { writeJson(control.resolve("state.json"), state(minecraft)); }
+
+    private static void writeJson(Path file, JsonObject data) throws IOException {
+        Path temporary = file.resolveSibling(file.getFileName() + ".tmp");
+        Files.writeString(temporary, JSON.toJson(data), StandardCharsets.UTF_8);
+        try { Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
+        catch (AtomicMoveNotSupportedException ignored) { Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING); }
+    }
+
+    private static void trace(String kind, JsonObject data) throws IOException {
+        JsonObject row = new JsonObject();
+        row.addProperty("kind", kind);
+        row.addProperty("wallMillis", System.currentTimeMillis());
+        row.add("data", data);
+        Files.writeString(control.resolve("events.jsonl"), JSON.toJson(row) + "\n", StandardCharsets.UTF_8,
+                StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+    }
+
+    private static String operation() { return active.get("op").getAsString(); }
+    private static boolean flag(JsonObject object, String key) { return object.has(key) && object.get(key).getAsBoolean(); }
+    private static int integer(JsonObject object, String key, int fallback) { return object.has(key) ? object.get(key).getAsInt() : fallback; }
+    private static float number(JsonObject object, String key, float fallback) { return object.has(key) ? object.get(key).getAsFloat() : fallback; }
+    private static InteractionHand hand(JsonObject object) { return flag(object, "offhand") ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND; }
+    private static BlockPos position(JsonObject object) { return new BlockPos(object.get("x").getAsInt(), object.get("y").getAsInt(), object.get("z").getAsInt()); }
+    private static Direction face(JsonObject object) { return Direction.valueOf(object.has("face") ? object.get("face").getAsString() : "UP"); }
+
+    private static Entity target(Minecraft minecraft, String id) {
+        UUID uuid = UUID.fromString(id);
+        for (Entity entity : minecraft.level.entitiesForRendering()) if (entity.getUUID().equals(uuid)) return entity;
+        throw new IllegalArgumentException("Target is not tracked by the actual client: " + id);
+    }
+
+    private static void aim(Minecraft minecraft, Vec3 position) {
+        Vec3 delta = position.subtract(minecraft.player.getEyePosition());
+        minecraft.player.setYRot((float) Math.toDegrees(Math.atan2(delta.z, delta.x)) - 90);
+        minecraft.player.setXRot((float) -Math.toDegrees(Math.atan2(delta.y, Math.sqrt(delta.x * delta.x + delta.z * delta.z))));
+    }
+}

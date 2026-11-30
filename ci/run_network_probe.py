@@ -7,8 +7,10 @@ It creates its own world under build/network-server and never points at a user w
 from __future__ import annotations
 
 import os
+import json
 from pathlib import Path
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -32,6 +34,65 @@ def wait_port(port: int, process: subprocess.Popen, seconds: int = 300) -> None:
     raise TimeoutError(f"Dedicated server did not open port {port} within {seconds} seconds")
 
 
+def normal_rcon_stop() -> None:
+    """Authenticate, then send one normal stop command after the auth response."""
+    with socket.create_connection(("127.0.0.1", 25575), timeout=5) as connection:
+        connection.settimeout(5)
+
+        def send(request: int, kind: int, text: str) -> None:
+            payload = text.encode("utf-8")
+            connection.sendall(struct.pack("<iii", len(payload) + 10, request, kind) + payload + b"\0\0")
+
+        def receive_exact(length: int) -> bytes:
+            chunks = bytearray()
+            while len(chunks) < length:
+                chunk = connection.recv(length - len(chunks))
+                if not chunk:
+                    raise ConnectionError("RCON closed before normal stop acknowledgement")
+                chunks.extend(chunk)
+            return bytes(chunks)
+
+        def receive() -> tuple[int, int, bytes]:
+            length, = struct.unpack("<i", receive_exact(4))
+            if not 10 <= length <= 16_777_216:
+                raise RuntimeError(f"Invalid RCON frame length {length}")
+            data = receive_exact(length)
+            request, kind = struct.unpack("<ii", data[:8])
+            return request, kind, data[8:-2]
+
+        send(1, 3, "carry-ci-local-only")
+        while True:
+            request, kind, _ = receive()
+            if kind == 2:
+                if request != 1:
+                    raise RuntimeError("Normal-stop RCON authentication rejected")
+                break
+        send(2, 2, "stop")
+        request, _, _ = receive()
+        if request != 2:
+            raise RuntimeError("Normal server stop did not return its command response")
+
+
+def stop_server(process: subprocess.Popen) -> dict:
+    record = {"requestedAt": time.time(), "normalCommand": False}
+    if process.poll() is None:
+        try:
+            normal_rcon_stop()
+            record["normalCommand"] = True
+            process.wait(timeout=45)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+            record["shutdownError"] = str(error)
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=10)
+    record.update(exitCode=process.returncode, exitedAt=time.time())
+    record["graceful"] = record["normalCommand"] and process.returncode == 0
+    return record
+
+
 def main() -> int:
     if os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("This harness only runs on GitHub Actions; no local build or game launch.")
@@ -52,32 +113,46 @@ def main() -> int:
     env.update(CARRY_TEST_HOST="127.0.0.1", CARRY_TEST_PORT="25565",
                CARRY_TEST_RCON_PORT="25575", CARRY_TEST_RCON_PASSWORD="carry-ci-local-only",
                CARRY_TEST_EVIDENCE=str(EVIDENCE))
-    with (EVIDENCE / "dedicated-server.log").open("w", encoding="utf-8") as output:
-        profile = ["-PftbTest"] if os.environ.get("CARRY_TEST_FTB") == "true" else []
-        process = subprocess.Popen(
-            [str(ROOT / "gradlew"), "--no-daemon", *profile, "runNetworkServer"],
-            cwd=ROOT, env=env, stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT,
-            text=True,
-        )
-        try:
-            wait_port(25575, process)
-            probe = subprocess.run(["node", "network_probe.js"], cwd=ROOT / "ci", env=env,
-                                   timeout=720, check=False)
-            return probe.returncode
-        finally:
-            if process.poll() is None:
-                try:
-                    process.stdin.write("stop\n")
-                    process.stdin.flush()
-                    process.wait(timeout=30)
-                except (BrokenPipeError, subprocess.TimeoutExpired):
-                    process.terminate()
-                    try:
-                        process.wait(timeout=10)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait(timeout=10)
+    checkpoint = EVIDENCE / "restart-checkpoint.json"
+    checkpoint.unlink(missing_ok=True)
+    lifecycle = []
+    profile = (["-PftbTest"] if os.environ.get("CARRY_TEST_FTB") == "true" else
+               ["-PopacTest"] if os.environ.get("CARRY_TEST_OPAC") == "true" else [])
+    phases = ["suite"] if profile else ["suite", "restart-resume"]
+    for phase in phases:
+        if phase == "restart-resume" and not checkpoint.exists():
+            raise RuntimeError("Passing standalone suite did not leave its required restart checkpoint")
+        env["CARRY_TEST_PHASE"] = phase
+        log_name = "dedicated-server.log" if phase == "suite" else "dedicated-server-restart.log"
+        with (EVIDENCE / log_name).open("w", encoding="utf-8") as output:
+            process = subprocess.Popen(
+                [str(ROOT / "gradlew"), "--no-daemon", *profile, "runNetworkServer"],
+                cwd=ROOT, env=env, stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT,
+                text=True,
+            )
+            record = {"phase": phase, "processPid": process.pid, "startedAt": time.time(), "log": log_name}
+            lifecycle.append(record)
+            try:
+                wait_port(25575, process)
+                probe = subprocess.run(["node", "network_probe.js"], cwd=ROOT / "ci", env=env,
+                                       timeout=720 if phase == "suite" else 120, check=False)
+                record["probeExitCode"] = probe.returncode
+            finally:
+                record["shutdown"] = stop_server(process)
+                (EVIDENCE / "server-lifecycle.json").write_text(json.dumps(lifecycle, indent=2), encoding="utf-8")
+            if probe.returncode != 0:
+                return probe.returncode
+            if not record["shutdown"]["graceful"]:
+                raise RuntimeError("The server did not exit normally; restart persistence evidence is invalid")
+    return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as failure:
+        report_path = EVIDENCE / "report.json"
+        report = json.loads(report_path.read_text()) if report_path.exists() else {}
+        report.update(status="failed", launcherFailure=str(failure))
+        report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        raise

@@ -17,7 +17,10 @@ public final class CarryEverything {
         CarryItems.register(bus);
         CarryEntities.register(bus);
         bus.addListener((net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent event) ->
-                event.enqueueWork(dev.anya.carryeverything.block.FtbChunksAdapter::tryRegister));
+                event.enqueueWork(() -> {
+                    dev.anya.carryeverything.block.FtbChunksAdapter.tryRegister();
+                    dev.anya.carryeverything.block.OpacAdapter.tryRegister();
+                }));
         container.registerConfig(ModConfig.Type.SERVER, CarryConfig.SPEC);
         NeoForge.EVENT_BUS.register(CarryEvents.class);
         NeoForge.EVENT_BUS.register(CarryInteractions.class);
