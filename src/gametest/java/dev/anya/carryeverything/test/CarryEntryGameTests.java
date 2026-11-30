@@ -43,6 +43,7 @@ public final class CarryEntryGameTests {
         ServerPlayer player = actor(helper);
         Pig pig = helper.spawn(EntityType.PIG, new BlockPos(3, 1, 2));
         pig.setNoAi(true);
+        assertPrepared(helper, player, pig);
         player.interactOn(pig, InteractionHand.MAIN_HAND);
         CarryManager manager = CarryManager.get(helper.getLevel().getServer());
         helper.assertTrue(manager.isCarried(pig), diagnostics(player, pig, manager));
@@ -58,6 +59,7 @@ public final class CarryEntryGameTests {
         ServerPlayer player = actor(helper);
         CarryTestMod.FixturePig pig = helper.spawn(CarryTestMod.FIXTURE_PIG.get(), new BlockPos(3, 1, 2));
         pig.setNoAi(true);
+        assertPrepared(helper, player, pig);
         player.interactOn(pig, InteractionHand.MAIN_HAND);
         CarryManager manager = CarryManager.get(helper.getLevel().getServer());
         helper.assertTrue(manager.isCarried(pig), diagnostics(player, pig, manager));
@@ -70,6 +72,7 @@ public final class CarryEntryGameTests {
         ServerPlayer player = actor(helper);
         Pig pig = helper.spawn(EntityType.PIG, new BlockPos(3, 1, 2));
         pig.setNoAi(true);
+        assertPrepared(helper, player, pig);
         pig.addTag("carry-ci-denied");
         player.interactOn(pig, InteractionHand.MAIN_HAND);
         CarryManager manager = CarryManager.get(helper.getLevel().getServer());
@@ -87,6 +90,8 @@ public final class CarryEntryGameTests {
         BlockPos pos = helper.absolutePos(new BlockPos(3, 1, 2));
         helper.getLevel().setBlock(pos, Blocks.BEDROCK.defaultBlockState(), 3);
         clickBlock(player, pos);
+        helper.assertTrue(feedback(player).contains("protected") || feedback(player).contains("unbreakable"),
+                "Bedrock test did not reach the block policy: " + feedback(player));
         helper.assertTrue(helper.getLevel().getBlockState(pos).is(Blocks.BEDROCK), "Bedrock was removed");
         helper.assertTrue(!BlockCarryService.hasBlock(player), "Bedrock entered custody");
         helper.succeed();
@@ -100,6 +105,8 @@ public final class CarryEntryGameTests {
         BlockPos pos = helper.absolutePos(new BlockPos(3, 1, 2));
         helper.getLevel().setBlock(pos, Blocks.OBSIDIAN.defaultBlockState(), 3);
         clickBlock(player, pos);
+        helper.assertTrue(feedback(player).contains("tool") || feedback(player).contains("harvest"),
+                "Wrong-tool test did not reach the tool policy: " + feedback(player));
         helper.assertTrue(helper.getLevel().getBlockState(pos).is(Blocks.OBSIDIAN), "Wrong tool removed obsidian");
         helper.assertTrue(!BlockCarryService.hasBlock(player), "Wrong tool acquired obsidian");
         BlockCarryService.cancelPickup(player);
@@ -112,12 +119,20 @@ public final class CarryEntryGameTests {
         BlockPos pos = helper.absolutePos(new BlockPos(3, 1, 2));
         helper.getLevel().setBlock(pos, Blocks.SPAWNER.defaultBlockState(), 3);
         clickBlock(player, pos);
+        helper.assertTrue(feedback(player).contains("Only Creative"),
+                "Spawner test did not reach the Creative gate: " + feedback(player));
         helper.assertTrue(helper.getLevel().getBlockState(pos).is(Blocks.SPAWNER), "Survival player removed a spawner");
         helper.assertTrue(!BlockCarryService.hasBlock(player), "Survival spawner entered custody");
         helper.succeed();
     }
 
     private static ServerPlayer actor(GameTestHelper helper) {
+        // Prepare the collision scene explicitly rather than depending on how
+        // the GameTest server positions template layers above its flat world.
+        for (int x = 0; x < 8; x++) for (int z = 0; z < 8; z++) {
+            helper.setBlock(new BlockPos(x, 0, z), Blocks.SMOOTH_STONE);
+            for (int y = 1; y < 8; y++) helper.setBlock(new BlockPos(x, y, z), Blocks.AIR);
+        }
         ServerPlayer player = new EntryActor(helper.getLevel(),
                 new GameProfile(UUID.randomUUID(), "CarryEntryTest"));
         player.setGameMode(GameType.SURVIVAL);
@@ -141,13 +156,25 @@ public final class CarryEntryGameTests {
     }
 
     private static String diagnostics(ServerPlayer player, LivingEntity target, CarryManager manager) {
-        String feedback = player instanceof EntryActor actor ? actor.feedback : "not captured";
-        return "Interaction did not attach: feedback=" + feedback
+        return "Interaction did not attach: feedback=" + feedback(player)
                 + "; canAttach=" + manager.canAttach(player, player, target, SeatSlot.HEAD)
                 + "; player=" + player.position() + "; target=" + target.position()
                 + "; sourceGround=" + SafeGround.safe(player.serverLevel(), target, target.position())
                 + "; seatClear=" + SafeGround.clear(player.serverLevel(), target,
                         CarryManager.seatPosition(player, target, SeatSlot.HEAD, player.position()));
+    }
+
+    private static String feedback(ServerPlayer player) {
+        return player instanceof EntryActor actor ? actor.feedback : "not captured";
+    }
+
+    private static void assertPrepared(GameTestHelper helper, ServerPlayer player, LivingEntity target) {
+        BlockPos floor = target.blockPosition().below();
+        helper.assertTrue(SafeGround.safe(player.serverLevel(), target, target.position()),
+                "Fixture source lacks support: " + player.serverLevel().getBlockState(floor)
+                        + "; playerEyes=" + player.getEyePosition() + "; targetEyes=" + target.getEyePosition());
+        helper.assertTrue(player.hasLineOfSight(target),
+                "Fixture has obstructed sight: playerEyes=" + player.getEyePosition() + "; targetEyes=" + target.getEyePosition());
     }
 
     private static final class EntryActor extends FakePlayer {

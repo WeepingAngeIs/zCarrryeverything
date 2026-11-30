@@ -8,6 +8,15 @@ group = 'dev.anya.carryeverything'
 base { archivesName = 'carryeverything' }
 java { toolchain.languageVersion = JavaLanguageVersion.of(21); withSourcesJar() }
 repositories { mavenCentral() }
+if (project.hasProperty('carryonTest')) {
+    repositories { maven { url = 'https://api.modrinth.com/maven'; content { includeGroup 'maven.modrinth' } } }
+}
+if (project.hasProperty('ftbTest')) {
+    repositories {
+        maven { url = 'https://maven.ftb.dev/releases'; content { includeGroup 'dev.ftb.mods' } }
+        maven { url = 'https://maven.architectury.dev'; content { includeGroup 'dev.architectury' } }
+    }
+}
 
 sourceSets {
     gametest {
@@ -56,6 +65,13 @@ dependencies {
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    if (project.hasProperty('carryonTest')) gametestRuntimeOnly 'maven.modrinth:joEfVgkn:PV8oLZ1q'
+    if (project.hasProperty('ftbTest')) {
+        gametestRuntimeOnly 'dev.ftb.mods:ftb-chunks-neoforge:2101.1.24'
+        gametestRuntimeOnly 'dev.ftb.mods:ftb-library-neoforge:2101.1.39'
+        gametestRuntimeOnly 'dev.ftb.mods:ftb-teams-neoforge:2101.1.9'
+        gametestRuntimeOnly 'dev.architectury:architectury-neoforge:13.0.11'
+    }
 }
 test { useJUnitPlatform() }
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }

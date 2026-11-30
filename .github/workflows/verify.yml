@@ -23,6 +23,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Compile, unit tests, and package
         run: ./gradlew --no-daemon build compileGametestJava
+      - name: Record pinned gameplay API signatures
+        run: |
+          mkdir -p build/api-evidence
+          javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.world.entity.Entity > build/api-evidence/Entity.javap.txt
+          javap -p -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.world.level.CollisionGetter net.minecraft.world.level.EntityGetter net.minecraft.world.phys.shapes.Shapes > build/api-evidence/CollisionApi.javap.txt
       - name: Server gameplay tests
         run: ./gradlew --no-daemon runGameTestServer
       - uses: actions/setup-node@v4
@@ -63,6 +68,7 @@ jobs:
             build/network-server/logs/
             build/evidence/
             build/network-evidence/
+            build/api-evidence/
       - name: Exact verified test JAR
         if: success()
         uses: actions/upload-artifact@v4
@@ -73,3 +79,30 @@ jobs:
             build/libs/carryeverything-*.jar
             build/evidence/SHA256SUMS.txt
             build/evidence/provenance.json
+  compatibility:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [carryonTest, ftbTest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Actual optional mod server entry tests
+        run: ./gradlew --no-daemon -P${{ matrix.profile }} runGameTestServer
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: carryeverything-${{ matrix.profile }}-${{ github.run_id }}
+          if-no-files-found: warn
+          path: |
+            build/gametest-server/logs/
+            build/reports/
