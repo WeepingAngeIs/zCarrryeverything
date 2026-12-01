@@ -10,12 +10,20 @@ module.exports = async ({ github, context, core }) => {
   const sourcePath = path.join(root, 'SOURCE.json');
   const source = JSON.parse(fs.readFileSync(sourcePath, 'utf8'));
   const wanted = source.selectedArtifacts.map(a => ({ ...a, directory: 'current/' + a.name }));
+  for (const failed of source.preservedFailures || []) {
+    if (!/^prior\/failed-[a-zA-Z0-9-]+-\d+-\d+$/.test(failed.directory))
+      throw new Error('Invalid preserved-failure directory');
+    wanted.push(failed);
+  }
   if (source.preservedFailedStartupArtifact) {
     const failed = source.supersededArtifacts.find(a => a.id === source.preservedFailedStartupArtifact);
     if (!failed) throw new Error('Missing metadata for the original failed startup artifact');
     wanted.push({ ...failed, directory: 'prior/startup-' + source.sourceRunId });
   }
   fs.mkdirSync('build/evidence-downloads', { recursive: true });
+  if (new Set(wanted.map(a => a.id)).size !== wanted.length
+      || new Set(wanted.map(a => a.directory)).size !== wanted.length)
+    throw new Error('Duplicate artifact ID or extraction directory');
   const receipts = [];
   for (const artifact of wanted) {
     if (!Number.isSafeInteger(artifact.id) || !/^[a-zA-Z0-9-]+$/.test(artifact.name)
@@ -48,7 +56,7 @@ with zipfile.ZipFile(archive) as z:
     z.extractall(destination)
 `, archive, path.join(root, artifact.directory)], { stdio: 'pipe' });
     receipts.push({ id: artifact.id, name: artifact.name, directory: artifact.directory,
-      sha256, bytes: bytes.length });
+      sha256, bytes: bytes.length, source: artifact.source });
     core.info('Preserved exact artifact ' + artifact.id + ' (' + bytes.length + ' bytes, SHA-256 ' + sha256 + ')');
   }
   source.downloadedArtifacts = receipts;

@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   verify:
-    if: ${{ !contains(github.event.head_commit.message, '[evidence-only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[opac-recheck]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -93,7 +93,7 @@ jobs:
             build/evidence/SHA256SUMS.txt
             build/evidence/provenance.json
   rendered_clients:
-    if: ${{ !contains(github.event.head_commit.message, '[evidence-only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[opac-recheck]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -133,7 +133,7 @@ jobs:
             build/client-probe-a/logs/
             build/client-probe-b/logs/
   rendered_houses:
-    if: ${{ !contains(github.event.head_commit.message, '[evidence-only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[opac-recheck]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -180,7 +180,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [carryonTest, opacTest]
+        profile: ${{ fromJSON(contains(github.event.head_commit.message, '[opac-recheck]') && '["opacTest"]' || '["carryonTest", "opacTest"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -237,6 +237,7 @@ jobs:
         uses: actions/github-script@v7
         env:
           CARRY_EVIDENCE_ONLY: ${{ contains(github.event.head_commit.message, '[evidence-only]') }}
+          CARRY_OPAC_RECHECK: ${{ contains(github.event.head_commit.message, '[opac-recheck]') }}
         with:
           script: |
             await require('./ci/resolve_evidence.js')({ github, context, core });

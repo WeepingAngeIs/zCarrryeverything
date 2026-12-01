@@ -10,6 +10,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const net = require('node:net')
 const { EventEmitter } = require('node:events')
+const { finished: streamFinished } = require('node:stream/promises')
 const { createHash } = require('node:crypto')
 const protocol = require('minecraft-protocol')
 const minecraftData = require('minecraft-data')('1.21.1')
@@ -84,11 +85,15 @@ class InfrastructureError extends Error {}
 function failInfrastructure (message, cause) {
   const error = new InfrastructureError(message, cause ? { cause } : undefined)
   infrastructureFailure ||= error
+  process.exitCode = 1
   return error
 }
 function requireInfrastructure () {
   if (infrastructureFailure) throw infrastructureFailure
 }
+packets.on('error', error => {
+  failInfrastructure('Packet evidence stream failed: ' + error.message, error)
+})
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 const ticks = n => delay(n * 50)
 const log = (kind, value) => packets.write(JSON.stringify({ at: new Date().toISOString(), kind, ...value }) + '\n')
@@ -207,7 +212,19 @@ class Rcon extends EventEmitter {
     return operation
   }
 
-  close () { this.expectedClose = true; this.socket?.end() }
+  async close () {
+    this.expectedClose = true
+    if (!this.socket || this.socket.closed) return
+    await new Promise((resolve, reject) => {
+      const closed = () => { clearTimeout(timeout); resolve() }
+      const timeout = setTimeout(() => {
+        this.socket.off('close', closed)
+        reject(failInfrastructure('RCON socket did not close within 5 seconds'))
+      }, 5000)
+      this.socket.once('close', closed)
+      this.socket.end()
+    })
+  }
 }
 
 const interesting = new Set([
@@ -378,6 +395,48 @@ class Actor {
     clearInterval(this.heartbeat)
     this.client.end('CI requested normal logout')
     await ticks(3)
+  }
+
+  async finish () {
+    this.expectedEnd = true
+    clearInterval(this.heartbeat)
+    if (!this.client) return
+    const socket = this.client.socket
+    if (!socket) throw failInfrastructure(this.name + ' has no protocol socket during cleanup')
+    // Protocol "end" can precede the underlying socket's final close/error.
+    // Both barriers must complete before closing the evidence stream.
+    await new Promise((resolve, reject) => {
+      let endedAlready = this.disconnected
+      let closedAlready = socket.closed === true
+      let timeout
+      const cleanup = () => {
+        clearTimeout(timeout)
+        this.client.off('end', ended)
+        socket.off('close', closed)
+      }
+      const complete = () => {
+        if (endedAlready && closedAlready) {
+          cleanup()
+          this.socketClosed = true
+          resolve()
+        }
+      }
+      const ended = () => { endedAlready = true; complete() }
+      const closed = () => { closedAlready = true; complete() }
+      timeout = setTimeout(() => {
+        cleanup()
+        reject(failInfrastructure(this.name + ' did not complete its expected disconnect within 5 seconds'))
+      }, 5000)
+      this.client.once('end', ended)
+      socket.once('close', closed)
+      try {
+        if (!endedAlready) this.client.end('CI complete')
+        complete()
+      } catch (error) {
+        cleanup()
+        reject(failInfrastructure(this.name + ' disconnect failed: ' + error.message, error))
+      }
+    })
   }
 }
 
@@ -1191,12 +1250,28 @@ async function main () {
     report.fatalError = error.stack || error.toString()
     process.stderr.write(report.fatalError + '\n')
   } finally {
-    for (const actor of Object.values(actors)) {
-      actor.expectedEnd = true
-      clearInterval(actor.heartbeat)
-      if (actor.client && !actor.disconnected) actor.client.end('CI complete')
+    const disconnected = await Promise.allSettled(Object.values(actors).map(actor => actor.finish()))
+    for (const result of disconnected) {
+      if (result.status === 'rejected') failInfrastructure('Protocol-client cleanup failed: ' + result.reason, result.reason)
     }
-    rcon.close()
+    try { await rcon.close() } catch (error) { failInfrastructure('RCON cleanup failed: ' + error.message, error) }
+    let packetLogFinished = false
+    try {
+      const completed = streamFinished(packets)
+      packets.end()
+      await completed
+      packetLogFinished = true
+    } catch (error) {
+      failInfrastructure('Packet evidence did not finish: ' + error.message, error)
+    }
+    if (infrastructureFailure && !report.fatalError) report.fatalError = infrastructureFailure.stack || infrastructureFailure.toString()
+    report.teardown = {
+      clientEnds: Object.fromEntries(Object.values(actors).map(actor => [actor.name,
+        { created: !!actor.client, expected: actor.expectedEnd, disconnected: actor.disconnected,
+          socketClosed: actor.socketClosed === true }])),
+      rconClosed: !rcon.socket || rcon.socket.closed === true,
+      packetLogFinished
+    }
     report.finished = new Date().toISOString()
     report.sentPackets = sentPackets
     report.receivedPackets = receivedPackets
@@ -1204,7 +1279,6 @@ async function main () {
     report.status = report.fatalError || report.tests.some(test => test.status !== 'passed') ? 'failed' : 'passed'
     report.coverage = { passed: report.tests.filter(test => test.status === 'passed').length, failed: report.tests.filter(test => test.status === 'failed').length }
     fs.writeFileSync(path.join(evidence, 'report.json'), JSON.stringify(report, null, 2))
-    packets.end()
     process.exitCode = report.status === 'passed' ? 0 : 1
     setTimeout(() => process.exit(process.exitCode), 1000).unref()
   }

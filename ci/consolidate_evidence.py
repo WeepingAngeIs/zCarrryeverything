@@ -36,6 +36,55 @@ errors = []
 if runtime_required and not isinstance(target_baseline, dict):
     errors.append("The current runtime proof gate is missing its tested target baseline.")
 
+# The repair/packaging run is not the source of every component. Keep the
+# original job identity beside each artifact instead of relabeling its contents.
+component_roots = {}
+component_by_kind = {}
+preserved_roots = {}
+for artifact in source["selectedArtifacts"]:
+    origin = artifact.get("source")
+    if not isinstance(origin, dict):
+        raise SystemExit("Selected component has no original job provenance: " + artifact["name"])
+    kind = origin["kind"]
+    if kind in component_by_kind:
+        raise SystemExit("Duplicate selected component kind: " + kind)
+    expected_name = "carryeverything-" + kind + "-" + str(origin["runId"])
+    if artifact["name"] != expected_name:
+        raise SystemExit("Component name disagrees with its original run: " + artifact["name"])
+    component_roots["current/" + artifact["name"]] = origin
+    component_by_kind[kind] = artifact
+for artifact in source.get("preservedFailures", []):
+    relative = artifact["directory"]
+    if not re.fullmatch(r"prior/failed-[A-Za-z0-9-]+-\d+-\d+", relative):
+        raise SystemExit("Invalid preserved-failure directory: " + relative)
+    if relative in preserved_roots or artifact["source"]["job"]["conclusion"] == "success":
+        raise SystemExit("Invalid preserved-failure job provenance: " + relative)
+    preserved_roots[relative] = artifact["source"]
+
+
+def component_path(kind, suffix):
+    artifact = component_by_kind.get(kind)
+    if artifact is None:
+        errors.append("Missing selected component: " + kind)
+        return "missing/" + kind + "/" + suffix
+    return "current/" + artifact["name"] + "/" + suffix
+
+
+def origin_for(relative):
+    root = "/".join(relative.split("/")[:2])
+    if root in component_roots:
+        return component_roots[root]
+    if root in preserved_roots:
+        return preserved_roots[root]
+    if relative.startswith("current/"):
+        raise SystemExit("File outside selected current component provenance: " + relative)
+    match = re.match(r"prior/[^/]*-(\d+)/", relative)
+    if match and match.group(1) in historical_commits:
+        original_run = match.group(1)
+        return {"kind": "historical", "runId": original_run,
+                "commit": historical_commits[original_run], "reused": True}
+    return None
+
 # Selection metadata describes intended inputs. Require separately recorded
 # exact-ID downloads and their extracted contents before treating them as
 # collected evidence; a downloader warning must never become a green batch.
@@ -50,6 +99,7 @@ def require_download(artifact, relative):
         if (receipt.get("name") != artifact["name"] or receipt.get("directory") != relative
                 or not re.fullmatch(r"[0-9a-f]{64}", expected_hash)
                 or receipt.get("sha256") != expected_hash
+                or (artifact.get("source") is not None and receipt.get("source") != artifact["source"])
                 or ("size_in_bytes" in artifact and receipt.get("bytes") != artifact["size_in_bytes"])):
             errors.append(f"Download receipt disagrees with selected artifact {artifact['id']}: {relative}")
     directory = OUT / relative
@@ -58,6 +108,8 @@ def require_download(artifact, relative):
 
 for artifact in source["selectedArtifacts"]:
     require_download(artifact, "current/" + artifact["name"])
+for artifact in source.get("preservedFailures", []):
+    require_download(artifact, artifact["directory"])
 
 failed_startup_id = source.get("preservedFailedStartupArtifact")
 failed_startup_report = None
@@ -89,12 +141,12 @@ for path in sorted(OUT.rglob("*")):
         runtime_files[relative] = json.loads(path.read_text())
     if path.suffix.lower() == ".png":
         historical = relative.startswith("prior/")
-        match = re.match(r"prior/[^/]*-(\d+)/", relative)
-        if historical and (not match or match.group(1) not in historical_commits):
+        origin = origin_for(relative)
+        if origin is None:
             raise SystemExit("Unknown historical capture provenance: " + relative)
-        source_run = match.group(1) if historical else evidence_run
-        source_commit = historical_commits[source_run] if historical else evidence_commit
-        if not historical:
+        source_run = str(origin["runId"])
+        source_commit = origin["commit"]
+        if origin["kind"] != "historical":
             metadata_path = path.with_suffix(".metadata.json")
             if not metadata_path.is_file():
                 raise SystemExit("Current capture is missing its original metadata: " + relative)
@@ -104,12 +156,13 @@ for path in sorted(OUT.rglob("*")):
                 raise SystemExit("Current capture does not match its recorded source or original bytes: " + relative)
         captures.append({"file": relative, "bytes": path.stat().st_size, "sha256": digest(path),
                          "runId": source_run, "commit": source_commit,
-                         "historical": historical,
+                         "historical": origin["kind"] == "historical", "preservedFailure": historical and origin["kind"] != "historical",
+                         "source": origin,
                          "runUrl": base + "/actions/runs/" + source_run,
                          "scope": "Original in-game capture; see the corresponding visual report for its scenario and result."})
     if path.name == "report.json":
         data = json.loads(path.read_text())
-        reports.append({"file": relative, "status": data.get("status"),
+        reports.append({"file": relative, "status": data.get("status"), "source": origin_for(relative),
                         "commit": data.get("commit"), "runId": data.get("runId", data.get("workflowRun", data.get("run_id"))),
                         "rendered": bool(data.get("rendered", False)),
                         "realNeoForgeClients": data.get("realNeoForgeClients", 0),
@@ -123,12 +176,13 @@ for path in sorted(OUT.rglob("*")):
                         "screenshots": data.get("screenshots", []),
                         "binary": data.get("binary", data.get("packagedJar"))})
     if path.suffix == ".jar" and not path.name.endswith("-sources.jar"):
-        binaries.append({"file": relative, "bytes": path.stat().st_size, "sha256": digest(path)})
+        binaries.append({"file": relative, "bytes": path.stat().st_size, "sha256": digest(path),
+                         "source": origin_for(relative)})
 
 for job, artifact_kind in (("visual", "visual-evidence"), ("houseVisual", "house-visual-evidence")):
     if source["jobs"][job] != "success":
         continue
-    expected = "current/carryeverything-" + artifact_kind + "-" + evidence_run + "/client-evidence/report.json"
+    expected = component_path(artifact_kind, "client-evidence/report.json")
     matching = [report for report in reports if report["file"] == expected]
     if len(matching) != 1:
         errors.append("A successful rendered job is missing its exact current report: " + expected)
@@ -142,6 +196,16 @@ if failed_startup_report is not None:
     elif (matching[0]["status"] != "failed" or matching[0]["rendered"]
             or str(matching[0]["runId"]) != evidence_run or matching[0]["commit"] != evidence_commit):
         errors.append("The preserved startup report disagrees with its failed source attempt: " + failed_startup_report)
+
+for relative, origin in preserved_roots.items():
+    matching = [report for report in reports if report["file"].startswith(relative + "/")]
+    if not matching:
+        errors.append("Preserved failed job has no original report: " + relative)
+    for report in matching:
+        # A gameplay report may be passed while the job failed in teardown.
+        # Retain both facts; never convert the failed original job into a pass.
+        if str(report["runId"]) != str(origin["runId"]) or report["commit"] != origin["commit"]:
+            errors.append("Preserved failed report disagrees with its original job: " + report["file"])
 
 for capture in captures:
     capture["scenario"] = Path(capture["file"]).stem
@@ -162,12 +226,12 @@ if source["jobs"]["verify"] == "success" and len(current_binaries) != 1:
 for report in reports:
     if not report["file"].startswith("current/"):
         continue
-    if str(report["runId"]) != evidence_run or report["commit"] != evidence_commit:
+    origin = report["source"]
+    if str(report["runId"]) != str(origin["runId"]) or report["commit"] != origin["commit"]:
         errors.append("A current report has the wrong tested source: " + report["file"])
     if not report["rendered"]:
         continue
-    job = "houseVisual" if "house-visual-evidence-" in report["file"] else "visual"
-    if source["jobs"][job] == "success" and report["status"] != "passed":
+    if origin["job"]["conclusion"] == "success" and report["status"] != "passed":
         errors.append("A successful visual job selected a non-passing report: " + report["file"])
     binary = report["binary"]
     if not isinstance(binary, dict) or not binary.get("sha256"):
@@ -182,11 +246,22 @@ def packaged_identity(report=None):
     return report.get("binary") if report is not None else None
 
 
-def check_runtime(proof, packaged, profile, side, label):
+expected_jar = source.get("expectedProductionJar")
+if expected_jar is not None and packaged_identity() != expected_jar:
+    errors.append("The selected main production JAR differs from the exact inspected reuse identity.")
+if runtime_required:
+    for report in reports:
+        if report["file"].startswith("current/") and report["status"] == "passed":
+            identity = {key: (report["binary"] or {}).get(key) for key in ("file", "bytes", "sha256")}
+            if identity != packaged_identity():
+                errors.append("The passing component's production JAR differs from the main verified archive: " + report["file"])
+
+
+def check_runtime(proof, packaged, profile, side, label, origin):
     if not isinstance(proof, dict) or not isinstance(packaged, dict):
         errors.append(label + ": missing runtime observation or production archive identity")
         return
-    if proof.get("commit") != evidence_commit or str(proof.get("runId")) != evidence_run:
+    if proof.get("commit") != origin["commit"] or str(proof.get("runId")) != str(origin["runId"]):
         errors.append(label + ": runtime observation belongs to a different tested commit or run")
     if proof.get("side") != side:
         errors.append(label + ": wrong running process side; expected " + side)
@@ -201,7 +276,7 @@ def require_runtime_file(relative, profile, side="DEDICATED_SERVER", expected_pr
     if proof is None:
         errors.append("A successful runtime job is missing its original JVM proof: " + relative)
         return
-    check_runtime(proof, packaged if packaged is not None else packaged_identity(), profile, side, relative)
+    check_runtime(proof, packaged if packaged is not None else packaged_identity(), profile, side, relative, origin_for(relative))
     if expected_process is not None and proof.get("process") != expected_process:
         errors.append("The preserved JVM proof does not match the report's final process: " + relative)
 
@@ -212,15 +287,15 @@ if runtime_required and isinstance(target_baseline, dict):
     # A GameTest process has no native client report. Its own in-process file is
     # required, rather than assuming that the declared Gradle dependency loaded.
     if source["jobs"]["verify"] == "success":
-        require_runtime_file("current/carryeverything-evidence-" + evidence_run + "/gametest-server/runtime-proof.json", "standalone")
+        require_runtime_file(component_path("evidence", "gametest-server/runtime-proof.json"), "standalone")
     if successful_profiles.get("carryonTest") == "success":
-        require_runtime_file("current/carryeverything-carryonTest-" + evidence_run + "/gametest-server/runtime-proof.json", "carryonTest")
+        require_runtime_file(component_path("carryonTest", "gametest-server/runtime-proof.json"), "carryonTest")
 
     required_reports = []
     if source["jobs"]["verify"] == "success":
-        required_reports.append("current/carryeverything-evidence-" + evidence_run + "/network-evidence/report.json")
+        required_reports.append(component_path("evidence", "network-evidence/report.json"))
     if successful_profiles.get("opacTest") == "success":
-        required_reports.append("current/carryeverything-opacTest-" + evidence_run + "/network-evidence/report.json")
+        required_reports.append(component_path("opacTest", "network-evidence/report.json"))
     for relative in required_reports:
         matches = [report for report in reports if report["file"] == relative]
         if len(matches) != 1 or matches[0]["status"] != "passed":
@@ -257,7 +332,7 @@ if runtime_required and isinstance(target_baseline, dict):
                 observations.update({name: clients.get(name) for name in ("CarryA", "CarryB")})
                 for role, proof in observations.items():
                     label = report["file"] + " " + str(phase.get("phase")) + " " + role
-                    check_runtime(proof, packaged, native_profile, "DEDICATED_SERVER" if role == "server" else "CLIENT", label)
+                    check_runtime(proof, packaged, native_profile, "DEDICATED_SERVER" if role == "server" else "CLIENT", label, report["source"])
                     identity = tuple((proof or {}).get("process", {}).get(key) for key in ("pid", "startTime"))
                     if identity in process_ids[role]:
                         errors.append(label + ": restart reused the previous JVM identity")
@@ -283,7 +358,7 @@ if runtime_required and isinstance(target_baseline, dict):
             for phase in phases:
                 proof = phase.get("server")
                 label = report["file"] + " " + str(phase.get("phase"))
-                check_runtime(proof, packaged, profile, "DEDICATED_SERVER", label)
+                check_runtime(proof, packaged, profile, "DEDICATED_SERVER", label, report["source"])
                 identity = tuple((proof or {}).get("process", {}).get(key) for key in ("pid", "startTime"))
                 if identity in process_ids:
                     errors.append(label + ": server restart did not provide a new JVM identity")
@@ -297,11 +372,12 @@ index = {"commit": commit, "runId": run, "runUrl": base + "/actions/runs/" + run
          "captures": captures, "reports": reports, "binaries": binaries,
          "runtimeProofFiles": [{"file": file, "profile": proof.get("profile"), "side": proof.get("side"),
                                  "process": proof.get("process"), "valid": proof.get("valid"),
+                                 "source": origin_for(file),
                                  "sha256": digest(OUT / file)} for file, proof in sorted(runtime_files.items())],
          "evidenceErrors": errors,
          "boundaries": ["Original PNG bytes are preserved, not illustrated, cropped, or annotated.",
-                        "The packaging run is separate from the tested source run in evidenceSource/SOURCE.json. Reused captures keep their original run, commit and exact JAR identity.",
-                        "Only selected original component artifacts are inputs; no previous consolidated batch is recursively imported. Superseded native startup evidence is retained separately.",
+                        "The packaging run, targeted recheck run, and production build can differ. Every selected component retains its actual source run, commit and job in SOURCE.json; reused captures and JVM proofs keep that origin.",
+                        "Only selected original component artifacts are inputs; no previous consolidated batch is recursively imported. Original failed startup or teardown jobs are retained separately with their own reports and job conclusions.",
                         "New target-baseline reports require in-process proof of the actual packaged JAR, exact JVM and loaded dependencies. Historical development-output byte matching remains a different verification mode.",
                         "Current combined native core and house profiles are reported separately. Historical FTB results are not proof of the rebuilt Carry On/OPAC target.",
                         "Headless GameTests and protocol-client tests have no screenshot.",
@@ -319,14 +395,20 @@ if not checkpoint.is_file() and runtime_required:
     checkpoint = ROOT / "docs" / "verification-unyielding-baseline.md"
 if checkpoint.is_file():
     shutil.copy2(checkpoint, OUT / "VERIFICATION.md")
+production_origin = source.get("productionSource") or component_by_kind["verified-jar"]["source"]
 lines = ["# Carry Everything evidence batch", "", f"Packaging commit: `{commit}`", "",
          f"[Evidence packaging run {run}]({index['runUrl']})", "",
-         f"Tested production commit: `{evidence_commit}`", "",
-         f"[Original build and gameplay run {evidence_run}]({base}/actions/runs/{evidence_run})", "",
+         f"Verification/recheck source commit: `{evidence_commit}`", "",
+         f"[Verification/recheck run {evidence_run}]({base}/actions/runs/{evidence_run})", "",
+         f"Production JAR build commit: `{production_origin['commit']}`", "",
+         f"[Original production build run {production_origin['runId']}]({base}/actions/runs/{production_origin['runId']})", "",
          "## How to read this batch", ""] + ["- " + s for s in index["boundaries"]]
 if source["packagingOnly"]:
     lines += ["", "This run only collected and checked completed evidence. It did not compile the mod, launch Minecraft or repeat gameplay tests.",
-              "The original build/gameplay run's conclusion may still be failure because its previous packaging job failed; SOURCE.json records the successful build and gameplay jobs separately."]
+              "A source workflow may have failed in another job. SOURCE.json retains the exact selected component jobs and each original conclusion."]
+elif source.get("targetedRecheck"):
+    lines += ["", "This verification run rechecked only the OPAC protocol job after a harness teardown repair. The successful main, native core, native house and Carry On components are exact original artifacts from the earlier matched build.",
+              "The original OPAC gameplay report and its failed teardown job are preserved separately. Neither the passed jobs nor their screenshots were replayed or relabeled."]
 lines += ["", "Each original PNG is listed with its SHA-256, source commit and run in `EVIDENCE-INDEX.json`.",
           "The corresponding visual `report.json` identifies the scenario and any later failure. A capture is not a whole-suite pass.",
           "Historical artifacts are reused without rerunning their jobs. Current reports retain their independent pass/fail outcomes.",
@@ -334,6 +416,19 @@ lines += ["", "Each original PNG is listed with its SHA-256, source commit and r
           "See [the checkpoint](VERIFICATION.md) for its explicitly observed or pending scope and remaining gaps; raw reports remain authoritative for this run's outcomes.",
           "", "## Original build and gameplay job outcomes", ""]
 lines += [f"- {name}: {result}" for name, result in index["jobs"].items()]
+lines += ["", "## Selected component origins", "",
+          "| Component | Original run | Commit | Job | Result | Reused |",
+          "| --- | --- | --- | --- | --- | --- |"]
+for artifact in source["selectedArtifacts"]:
+    origin = artifact["source"]
+    job = origin["job"]
+    lines.append(f"| {origin['kind']} | [{origin['runId']}]({base}/actions/runs/{origin['runId']}) | `{origin['commit']}` | [{job['id']}]({job['url']}) | {job['conclusion']} | {origin['reused']} |")
+if source.get("preservedFailures"):
+    lines += ["", "## Preserved original failed jobs", ""]
+    for artifact in source["preservedFailures"]:
+        origin = artifact["source"]
+        job = origin["job"]
+        lines.append(f"- {origin['kind']}: original job [{job['id']}]({job['url']}) was **{job['conclusion']}** in run {origin['runId']}, commit `{origin['commit']}`. Exact artifact {artifact['id']} is retained at `{artifact['directory']}`; its report's gameplay status remains unchanged.")
 lines += ["", "## Original captures", "", "| File | Source run | SHA-256 |", "| --- | --- | --- |"]
 lines += [f"| [{c['file']}]({c['file']}) | [{c['runId']}]({c['runUrl']}) | `{c['sha256']}` |" for c in captures]
 if errors:
