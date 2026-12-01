@@ -7,6 +7,28 @@ The test source set is a separate `carryeverything_test` mod. It is excluded fro
 the distributable JAR. Its administrative fixture commands are registered only
 with `-Dcarryeverything.ci=true` and require server permission level 4.
 
+## New target and packaged-JAR runtime proof
+
+The target-baseline rebuild requires Minecraft 1.21.1, NeoForge 21.1.249,
+Java runtime 21.0.13.1+2-LTS, Carry On 2.2.6 and OPAC 0.33.0. The machine-readable
+target is maintained in `ci/target-baseline.json`. Build declarations describe
+intent; reports must also observe the actual loaded runtime.
+
+Both native suites use the combined `unyieldingTest` profile. The production mod
+must be loaded from the actual packaged player JAR, with the fixture mod kept
+separate. Each server/client process records JVM version/runtime/vendor, loaded
+Minecraft/NeoForge/mod versions, the loader-selected production file's path,
+SHA-256 and size, and representative class/resource origins. The harness rejects
+development-output substitution or a mismatch with the delivered production
+archive. The same checks apply after normal restarts. Required dependency files
+are identified by runtime version and hash, rather than a Gradle declaration or
+the mere presence of a downloaded file.
+
+The old native reports' `matchedMainOutputFiles` and ModDev `launchMode` record
+development-output byte matching. Preserve those reports as historical evidence;
+do not turn that older check into a packaged-JAR launch claim. New runtime gates
+must pass before any rebuilt-target compatibility result is reported.
+
 ## Evidence boundaries
 
 The network probe uses four independent TCP connections and the Minecraft 1.21.1
@@ -59,12 +81,16 @@ The 100-node logical graph test and a 100-live-entity test, when reported, are
 separate from a 100-player stress test. Four connections are never reported as
 100 players.
 
-Stress evidence records CarryManager's own work separately from whole-server
-rolling tick timings (`MinecraftServer.getTickTimesNanos`, the source used by
-NeoForge's TPS command). The whole-server baseline uses the same four players
-and 102 idle fixture mobs before attachment; the carrying sample follows 200
-ticks with 100 carried entities. These runner-specific measurements are not a
-claim of 100-player performance or a general server capacity guarantee.
+Stress evidence records CarryManager's own work separately from Minecraft's
+rolling `getTickTimesNanos()` ring. That vanilla ring excludes NeoForge server
+Post handlers, including the carry services; historical `wholeServer*` names
+do not change its boundary. The test-only `serverPhaseMetrics` ring measures
+Pre at HIGHEST priority through Post at LOWEST priority, including NORMAL Post
+handlers but excluding work outside those points and any later same-priority
+handler. Neither measurement is whole-process cost. Idle samples use the same
+four players and 102 fixture mobs; the carrying sample follows 200 ticks with
+100 carried entities. These short runner-specific samples do not establish
+100-player performance, a capacity guarantee or a controlled speed improvement.
 
 The rendered-client `real-client-stress` fixture prepares 100 visible vanilla
 pigs for a separate screenshot run. It provides four groups of 25: each group
@@ -78,6 +104,12 @@ Fixture preparation alone is not evidence that this assembly or a screenshot
 succeeded; the rendered-client report must contain those observations.
 
 ## Optional real-provider profiles
+
+The target rebuild's compatibility matrix is Carry On and OPAC. The FTB controls
+described below remain available, but their previous passing report is historical
+and is not part of the new combined target's runtime claim. The combined native
+profile loads Carry On 2.2.6 and OPAC 0.33.0 simultaneously; separate provider
+profiles alone cannot establish that combined execution.
 
 `CARRY_TEST_FTB=true bash ci/run-network-tests.sh` launches the server with
 `-PftbTest` and runs the two focused FTB scenarios instead of the standalone
@@ -128,3 +160,20 @@ no real keybinding or rendered-client behavior is claimed.
 - Packet schema: https://github.com/PrismarineJS/minecraft-data/blob/master/data/pc/1.21.1/protocol.json
 - Carry On pinned official release: https://modrinth.com/mod/carry-on/version/PV8oLZ1q
 - Carry On event/API source audited for the compatibility fixture: https://github.com/Tschipp/CarryOn/tree/9f1cf66c8fe4c4192f62b0b15da30b5f6e845f9a
+
+## Evidence content and privacy boundary
+
+Upload only the production deliverable, selected fixture logs/reports, original
+PNG captures and their metadata. Runtime manifests use an allowlist of JVM/mod
+identity fields. They must not dump the environment, authentication arguments or
+all system properties. Downloaded Minecraft/dependency JARs, assets, libraries,
+world/chunk saves and player data remain outside the evidence artifact; runtime
+dependencies are represented by version, original source and cryptographic hash.
+Fixture identities are isolated CI identities, not copied live players.
+
+The collector verifies exact source artifact IDs, ZIP digests and extraction
+receipts, rejects recursively imported prior batches, and keeps current core,
+current house and historical captures distinct. A fresh run's results never
+inherit the earlier checkpoint's pass counts. See
+[`verification-unyielding-baseline.md`](../docs/verification-unyielding-baseline.md)
+for the new checkpoint's pending or observed status.

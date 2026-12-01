@@ -1,6 +1,6 @@
 # Carry Everything
 
-Standalone carry trees and protected block movement for **Minecraft 1.21.1 / NeoForge 21.1.268**. This is an isolated development build for Cobblemon Unyielding. Installations, releases and publication are outside this branch's scope.
+Standalone carry trees and protected block movement for **Minecraft 1.21.1 / NeoForge 21.1.249**. This is an isolated development build for Cobblemon Unyielding. Installations, releases and publication are outside this branch's scope.
 
 ## Controls
 
@@ -66,16 +66,23 @@ Carry Everything works independently. The dedicated glove separates new pickup f
 
 ## Hosted verification
 
-The [verified development checkpoint](docs/verification-46536118185.md) records
-the exact tested JAR, completed gameplay results, original screenshot scopes,
-performance measurements and remaining gaps. Evidence-only collection keeps
-its packaging run separate from the original build and gameplay run.
+The current rebuild targets the authorized Unyielding baseline: Minecraft 1.21.1,
+NeoForge 21.1.249, Java 21.0.13.1+2-LTS, Carry On 2.2.6 and OPAC 0.33.0.
+The matched-build checkpoint will identify observed results; prior reports below
+remain historical evidence for their recorded versions. Gameplay launches must
+load the packaged production JAR and record its actual runtime origin and hash.
+
+
+The [matched-baseline checkpoint](docs/verification-unyielding-baseline.md) records
+the rebuilt artifact and observed scope. The [previous development checkpoint](docs/verification-46536118185.md)
+remains historical evidence for NeoForge 21.1.268 and OPAC 0.34.1. Evidence-only
+collection keeps its packaging run separate from the original build and gameplay run.
 
 All compilation, unit tests, game launches and network acceptance run on standard `ubuntu-24.04` GitHub-hosted runners through `.github/workflows/verify.yml`. The final player JAR excludes the test mod. The workflow records binary SHA-256, byte size, archive inspection, commit and run ID.
 
 GameTests are explicitly server-side mock-actor checks. The separate network harness logs real TCP sessions and production packets for four players; it does not render Minecraft and does not establish actual Fae/Origins or full Cobblemon-pack compatibility. The 100-carried-entity profile uses live registered fixture entities and production admin seating commands, not 100 connected players. Consult the final run's reports for observed results rather than treating the presence of a test as a passing result.
 
-The additional visual job launches **two actual NeoForge clients** with software rendering on the same standard runner. It records original in-game PNGs, their scenario and count observations, commit/run, camera, and a packaged JAR byte-matched to the launched main classes/resources. The visible 100-entity scene uses four outward comb branches of vanilla pigs. It is separate from the earlier headless 100-entity column. See [evidence scope and original captures](docs/evidence.md).
+The additional visual job launches **two actual NeoForge clients** with software rendering on the same standard runner. It records original in-game PNGs, their scenario and count observations, commit/run, camera, actual packaged-JAR origins for production classes and resources, and exact observed JVM/mod versions and dependency hashes. The visible 100-entity scene uses four outward comb branches of vanilla pigs. It is separate from the earlier headless 100-entity column. See [evidence scope and original captures](docs/evidence.md).
 
 ## Walking-house prototype
 

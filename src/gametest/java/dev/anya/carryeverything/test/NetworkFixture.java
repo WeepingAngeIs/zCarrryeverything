@@ -584,6 +584,7 @@ public final class NetworkFixture {
     public static JsonObject snapshot(MinecraftServer server) {
         CarryManager manager = CarryManager.get(server);
         JsonObject result = new JsonObject();
+        result.add("runtimeProof", RuntimeProof.snapshot());
         result.addProperty("stage", stage);
         result.addProperty("serverSessionId", SERVER_SESSION_ID.toString());
         result.addProperty("tick", server.getTickCount());

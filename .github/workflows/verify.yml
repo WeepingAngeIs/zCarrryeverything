@@ -18,10 +18,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
+      - name: Use the exact live Java patch on the hosted runner
+        run: python3 ci/setup_java.py
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: false
@@ -30,15 +28,15 @@ jobs:
       - name: Record pinned gameplay API signatures
         run: |
           mkdir -p build/api-evidence
-          javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.world.entity.Entity > build/api-evidence/Entity.javap.txt
-          javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.world.entity.player.Player net.minecraft.client.model.HumanoidModel > build/api-evidence/SeatedGeometry.javap.txt
-          javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.server.network.ServerGamePacketListenerImpl > build/api-evidence/ServerGamePacketListenerImpl.javap.txt
-          javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.server.level.ServerPlayer > build/api-evidence/ServerPlayer.javap.txt
-          javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.client.player.LocalPlayer net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl > build/api-evidence/MovingHouseClient.javap.txt
-          javap -p -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.network.protocol.game.ServerboundMovePlayerPacket 'net.minecraft.network.protocol.game.ServerboundMovePlayerPacket$Pos' 'net.minecraft.network.protocol.game.ServerboundMovePlayerPacket$PosRot' > build/api-evidence/MovingHousePackets.javap.txt
-          javap -p -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.client.Minecraft net.minecraft.client.gui.screens.ConnectScreen net.minecraft.client.multiplayer.resolver.ServerAddress net.minecraft.client.multiplayer.ServerData net.minecraft.client.multiplayer.MultiPlayerGameMode net.minecraft.client.player.LocalPlayer net.minecraft.client.multiplayer.ClientPacketListener net.minecraft.client.KeyMapping net.minecraft.client.Screenshot > build/api-evidence/ClientApi.javap.txt
-          javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.client.main.Main net.minecraft.client.quickplay.QuickPlay > build/api-evidence/ClientLaunch.javap.txt
-          javap -p -classpath build/moddev/artifacts/neoforge-21.1.268.jar net.minecraft.world.level.CollisionGetter net.minecraft.world.level.EntityGetter net.minecraft.world.phys.shapes.Shapes > build/api-evidence/CollisionApi.javap.txt
+          javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.249.jar net.minecraft.world.entity.Entity > build/api-evidence/Entity.javap.txt
+          javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.249.jar net.minecraft.world.entity.player.Player net.minecraft.client.model.HumanoidModel > build/api-evidence/SeatedGeometry.javap.txt
+          javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.249.jar net.minecraft.server.network.ServerGamePacketListenerImpl > build/api-evidence/ServerGamePacketListenerImpl.javap.txt
+          javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.249.jar net.minecraft.server.level.ServerPlayer > build/api-evidence/ServerPlayer.javap.txt
+          javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.249.jar net.minecraft.client.player.LocalPlayer net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl > build/api-evidence/MovingHouseClient.javap.txt
+          javap -p -classpath build/moddev/artifacts/neoforge-21.1.249.jar net.minecraft.network.protocol.game.ServerboundMovePlayerPacket 'net.minecraft.network.protocol.game.ServerboundMovePlayerPacket$Pos' 'net.minecraft.network.protocol.game.ServerboundMovePlayerPacket$PosRot' > build/api-evidence/MovingHousePackets.javap.txt
+          javap -p -classpath build/moddev/artifacts/neoforge-21.1.249.jar net.minecraft.client.Minecraft net.minecraft.client.gui.screens.ConnectScreen net.minecraft.client.multiplayer.resolver.ServerAddress net.minecraft.client.multiplayer.ServerData net.minecraft.client.multiplayer.MultiPlayerGameMode net.minecraft.client.player.LocalPlayer net.minecraft.client.multiplayer.ClientPacketListener net.minecraft.client.KeyMapping net.minecraft.client.Screenshot > build/api-evidence/ClientApi.javap.txt
+          javap -p -c -classpath build/moddev/artifacts/neoforge-21.1.249.jar net.minecraft.client.main.Main net.minecraft.client.quickplay.QuickPlay > build/api-evidence/ClientLaunch.javap.txt
+          javap -p -classpath build/moddev/artifacts/neoforge-21.1.249.jar net.minecraft.world.level.CollisionGetter net.minecraft.world.level.EntityGetter net.minecraft.world.phys.shapes.Shapes > build/api-evidence/CollisionApi.javap.txt
       - name: Server gameplay tests
         run: ./gradlew --no-daemon runGameTestServer
       - uses: actions/setup-node@v4
@@ -80,6 +78,10 @@ jobs:
             build/evidence/
             build/network-evidence/
             build/api-evidence/
+            build/environment/
+            build/runtime-proofs/
+            build/gametest-server/runtime-proof.json
+            build/network-server/runtime-proof.json
       - name: Exact verified test JAR
         if: success()
         uses: actions/upload-artifact@v4
@@ -98,10 +100,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
+      - name: Use the exact live Java patch on the hosted runner
+        run: python3 ci/setup_java.py
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: false
@@ -115,6 +115,7 @@ jobs:
           GALLIUM_DRIVER: llvmpipe
           ALSOFT_DRIVERS: 'null'
           CARRY_REUSE_100_RUN: '46520685887'
+          CARRY_CLIENT_PROFILE: unyieldingTest
         run: xvfb-run -a -s '-screen 0 1600x900x24' python3 ci/client_probe.py
       - uses: actions/upload-artifact@v4
         if: always()
@@ -123,6 +124,11 @@ jobs:
           if-no-files-found: warn
           path: |
             build/client-evidence/
+            build/environment/
+            build/runtime-proofs/
+            build/client-probe-server/runtime-proof.json
+            build/client-probe-a/runtime-proof.json
+            build/client-probe-b/runtime-proof.json
             build/client-probe-server/logs/
             build/client-probe-a/logs/
             build/client-probe-b/logs/
@@ -134,10 +140,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
+      - name: Use the exact live Java patch on the hosted runner
+        run: python3 ci/setup_java.py
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: false
@@ -145,12 +149,12 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 mesa-utils libasound2t64
-      - name: Actual two-client walking-house prototype and OPAC claims
+      - name: Separate two-client house prototype with matched Carry On and OPAC
         env:
           LIBGL_ALWAYS_SOFTWARE: 'true'
           GALLIUM_DRIVER: llvmpipe
           ALSOFT_DRIVERS: 'null'
-          CARRY_CLIENT_PROFILE: opacTest
+          CARRY_CLIENT_PROFILE: unyieldingTest
           CARRY_CLIENT_SUITE: house
         run: xvfb-run -a -s '-screen 0 1600x900x24' python3 ci/client_probe.py
       - uses: actions/upload-artifact@v4
@@ -160,6 +164,11 @@ jobs:
           if-no-files-found: warn
           path: |
             build/client-evidence/
+            build/environment/
+            build/runtime-proofs/
+            build/client-probe-server/runtime-proof.json
+            build/client-probe-a/runtime-proof.json
+            build/client-probe-b/runtime-proof.json
             build/house-evidence/
             build/client-probe-server/logs/
             build/client-probe-a/logs/
@@ -171,15 +180,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [carryonTest, ftbTest, opacTest]
+        profile: [carryonTest, opacTest]
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
+      - name: Use the exact live Java patch on the hosted runner
+        run: python3 ci/setup_java.py
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: false
@@ -211,6 +218,10 @@ jobs:
             build/gametest-server/logs/
             build/reports/
             build/network-evidence/
+            build/environment/
+            build/runtime-proofs/
+            build/gametest-server/runtime-proof.json
+            build/network-server/runtime-proof.json
   evidence_batch:
     needs: [verify, rendered_clients, rendered_houses, compatibility]
     if: always()

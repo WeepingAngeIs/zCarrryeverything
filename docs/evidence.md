@@ -11,9 +11,39 @@ All game execution and builds use this repository's standard free GitHub-hosted 
 | Network acceptance | Four independent TCP clients creating real ServerPlayers; normal interaction, movement, inventory, item, dig and command packets | No screenshot; these protocol clients do not render |
 | Rendered client acceptance | Two actual Minecraft 1.21.1 NeoForge clients using normal game-mode methods, native key input and inventory screens | Original PNGs plus scenario sidecars and independent server state |
 | Headless 100-entity stress | 100 carried registered test mobs in an all-head-seat column, with four connected protocol clients | No screenshot |
-| Rendered 100-entity scene | 100 vanilla pigs in four outward comb arms, plus one actual player carrier; two connected NeoForge clients | Separate visual run/scope; it is not a screenshot of the earlier headless column |
+| Historical rendered 100-entity scene | 100 vanilla pigs in four outward comb arms, plus one actual player carrier; two connected NeoForge clients | Original alpha.1 visual run; it is not a screenshot of a new build or the headless column |
 
 No test here establishes 100 connected players, the actual Fae/Origins implementation, or the complete Cobblemon Unyielding pack. Scale-attribute coverage is explicitly a geometry proxy. Synthetic protection events and registered test entities are identified as fixtures. Actual Carry On, FTB and OPAC profiles identify their publisher versions and separate results.
+
+## Target-baseline rebuild: separate verification required
+
+The new alpha.2 target is **Minecraft 1.21.1, NeoForge 21.1.249, Java runtime
+21.0.13.1+2-LTS, Carry On 2.2.6 and Open Parties and Claims 0.33.0**. The
+[target-baseline checkpoint](verification-unyielding-baseline.md) starts with
+pending results. The previous checkpoint used NeoForge 21.1.268 and OPAC 0.34.1;
+its passing counts and binary hash do not establish the new target.
+
+The earlier rendered jobs launched ModDev development classes/resources and
+compared their bytes against the archive. That remains accurately described as
+**development-output byte matching**. The new native jobs must load the actual
+player-facing production JAR. Each running server and both running clients must
+report the loader-selected mod file, its SHA-256 and byte size, representative
+production class/resource origins, exact loaded mod versions and actual JVM
+identity. The delivered JAR must agree with all three processes; a successful
+build, a copied file in `mods`, or a declared dependency is not runtime proof.
+Normal process restarts must produce fresh observations from the new processes.
+
+Both new native suites use `unyieldingTest`, with Carry On 2.2.6 and OPAC 0.33.0
+loaded together. Core carrying and the disabled-by-default house prototype keep
+separate reports, assertions and original screenshots. Standalone and OPAC TCP
+tests remain explicitly protocol-client evidence; Carry On's required channels
+are exercised by native clients. FTB results remain historical unless a separate
+new FTB run actually occurs. None of these profiles supplies the full target
+modpack or the actual Fae implementation.
+
+The historical 100-pig branching images below are preserved unchanged. New
+headless column measurements identify their own server runtime and JAR. Reusing
+an old branching image does not verify the same geometry on the rebuilt target.
 
 ## Reused original evidence
 
@@ -101,7 +131,8 @@ named batch artifact below. The metadata records:
 
 - The scenario, topology, commit and Actions run.
 - Exact PNG SHA-256 and byte length; images are not cropped, illustrated or annotated.
-- Packaged production JAR SHA-256 and size, with every launched main class/resource byte-matched to that archive.
+- Production JAR SHA-256, size and verification mode: historical development-output byte matching remains distinct from new in-process proof that the packaged JAR was actually loaded.
+- For the new target, the observed server/client JVM identities, loaded dependency versions and source JAR identities, checked against the explicit target baseline.
 - Actual client camera and server snapshots immediately before and after capture.
 - For the 100-entity scene, independent logical edges, unique live pigs, actual mounted passengers, unique seats and branch points.
 - Actual living-entity renderer submissions for the captured frame. Submitting an entity does not prove every pixel of it is unobscured; inspect the original image too.
@@ -122,6 +153,13 @@ current reports/JAR/captures and the reused original headless/visual artifacts.
 the visual job's packaged JAR matches the verified job's JAR when both are
 available. Its README keeps the per-job outcomes. A packaging success does not
 convert a failed gameplay job into a pass.
+
+The collector retains the tested source run, packaging run and source artifact
+IDs separately. New target-runtime requirements apply to new current reports;
+historical reports and PNGs keep their original launch mode, dependency versions
+and limits. The previous `ci/evidence-source.json` pins are not relabelled as a
+new build. An evidence-only collection may use new pins only after those exact
+new source artifacts have been inspected.
 
 Only isolated test identities and fixture data are included. World/player save
 files, authentication stores, downloaded Minecraft/mod assets and credentials

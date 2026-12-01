@@ -1,0 +1,36 @@
+{
+  "minecraft": "1.21.1",
+  "neoforge": "21.1.249",
+  "candidateVersion": "0.1.0-alpha.2",
+  "java": {
+    "feature": 21,
+    "version": "21.0.13.1",
+    "runtimeVersion": "21.0.13.1+2-LTS",
+    "vmVersion": "21.0.13.1+2-LTS",
+    "distribution": "Eclipse Temurin",
+    "archiveSHA256": "bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e"
+  },
+  "mods": {
+    "carryon": {
+      "version": "2.2.6",
+      "modrinthVersion": "PV8oLZ1q",
+      "filename": "carryon-neoforge-1.21.1-2.2.6.13.jar",
+      "bytes": 361486,
+      "sha256": "d4f9576b6593db9486a89d35c1d84c31ee89141d99dbae2aa470350ab53c4e09"
+    },
+    "openpartiesandclaims": {
+      "version": "0.33.0",
+      "modrinthVersion": "yWmXD7GW",
+      "filename": "open-parties-and-claims-neoforge-1.21.1-0.33.0.jar",
+      "bytes": 1903256,
+      "sha256": "77eadbbb7cbd7298d9a99070ebde552b765dd91bdad5054c9f845a17d2931765"
+    }
+  },
+  "scope": {
+    "nativeProfile": "unyieldingTest",
+    "fullCobblemonPack": false,
+    "house": "Separate experimental prototype; disabled by default; previous size and mechanic limits remain.",
+    "historical100ScreenshotRun": "46520685887",
+    "historical100ScreenshotBaseline": "Minecraft 1.21.1 / NeoForge 21.1.268 / alpha.1; reused unchanged, not a current-build image"
+  }
+}

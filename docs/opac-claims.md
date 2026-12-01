@@ -16,14 +16,39 @@ The house scanner requires an actual claim and edit permission, in addition to i
 
 ## Source and validation boundary
 
-Public API source inspected at [OPAC commit 937cfb4083fcd79302fbe58f5da0c6a449bb4c41](https://github.com/thexaero/open-parties-and-claims/tree/937cfb4083fcd79302fbe58f5da0c6a449bb4c41), on the Minecraft 1.21.1 branch:
+The requested rebuild baseline is **Minecraft 1.21.1, NeoForge 21.1.249, Java 21 and OPAC 0.33.0**. The combined compatibility profile also loads Carry On 2.2.6. Results produced with OPAC 0.34.1 remain historical evidence for that earlier baseline.
 
-- `OpenPACServerAPI.get(MinecraftServer)`
-- `IChunkProtectionAPI.hasChunkAccess(Entity, ResourceLocation, int, int)`
-- `onBlockInteraction`, `onEntityPlaceBlock`, `onEntityInteraction`
-- `IServerClaimsManagerAPI.get(ResourceLocation, BlockPos)`
-- `ServerPlayerDataAPI.from(ServerPlayer)`
+The OPAC dependency is pinned to its official [NeoForge 1.21.1 release, version ID `yWmXD7GW`](https://modrinth.com/mod/open-parties-and-claims/version/yWmXD7GW), using Maven coordinate `maven.modrinth:gF3BGWvG:yWmXD7GW`. The [published version metadata](https://api.modrinth.com/v2/version/yWmXD7GW) identifies the runtime and matching source archive. Both downloaded archives were checked against the published SHA-1 and SHA-512 values; the SHA-256 values below identify the exact inspected bytes.
 
-The portal audit also reviewed the upstream [portal entry mixin](https://github.com/thexaero/open-parties-and-claims/blob/937cfb4083fcd79302fbe58f5da0c6a449bb4c41/Common/src/main/java/xaero/pac/common/mixin/MixinEntity.java), [portal and full-access implementation](https://github.com/thexaero/open-parties-and-claims/blob/937cfb4083fcd79302fbe58f5da0c6a449bb4c41/Common/src/main/java/xaero/pac/common/server/claims/protection/ChunkProtection.java), and [chunk-entry event handling](https://github.com/thexaero/open-parties-and-claims/blob/937cfb4083fcd79302fbe58f5da0c6a449bb4c41/Common/src/main/java/xaero/pac/common/event/CommonEvents.java). These source checks identified the need for a source permission check on every passenger. They are not runtime proof of the corrected portal path; that requires an Actions run including the correction and a source-denied-passenger regression.
+| Artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [open-parties-and-claims-neoforge-1.21.1-0.33.0.jar](https://cdn.modrinth.com/data/gF3BGWvG/versions/yWmXD7GW/open-parties-and-claims-neoforge-1.21.1-0.33.0.jar) | 1,903,256 | `77eadbbb7cbd7298d9a99070ebde552b765dd91bdad5054c9f845a17d2931765` |
+| [open-parties-and-claims-neoforge-1.21.1-0.33.0-sources.jar](https://cdn.modrinth.com/data/gF3BGWvG/versions/yWmXD7GW/open-parties-and-claims-neoforge-1.21.1-0.33.0-sources.jar) | 1,234,262 | `baa46746f3869ff344b0fb51da31b9b3917756b5428ce44a0ae18a6780fe7191` |
 
-The optional `opacTest` profile resolves the actual NeoForge 1.21.1 OPAC JAR. Consult the hosted run and its reports for observed results. Source inspection alone does not establish compatibility with a server's complete modpack, custom claim groups, or unknown addons.
+The runtime descriptor declares mod version `0.33.0`, Minecraft range `[1.21, 1.21.1]` and NeoForge range `[21.0.0-beta, 21.2)`. The manifest records Java 21 and Minecraft 1.21.1. NeoForge 21.1.249 falls within the declared range; this metadata is a dependency compatibility check, not evidence that gameplay has passed.
+
+### Released API inspection
+
+The audit used the **exact published 0.33.0 source archive above** as its source pin. The previously inspected [Git commit 937cfb4083fcd79302fbe58f5da0c6a449bb4c41](https://github.com/thexaero/open-parties-and-claims/tree/937cfb4083fcd79302fbe58f5da0c6a449bb4c41) remains a historical reference, not the source identity for this release audit.
+
+Every method reflected by the existing adapter is present with the required public signature:
+
+- `OpenPACServerAPI.get(MinecraftServer)`, `getChunkProtection()` and `getServerClaimsManager()`.
+- `IChunkProtectionAPI.hasChunkAccess(Entity, ResourceLocation, int, int)`, which queries the supplied dimension and chunk and retains coordinate-aware access overrides.
+- `onBlockInteraction(Entity, InteractionHand, ItemStack, ServerLevel, BlockPos, Direction, boolean, boolean, boolean)`. The final flags are `breaking`, `messages` and `targetExceptions`; `true` means protection denies the interaction.
+- `onEntityPlaceBlock(Entity, ServerLevel, BlockPos)`, with `true` likewise meaning placement is protected.
+- `onEntityInteraction(Entity, Entity, Entity, ItemStack, InteractionHand, boolean, boolean, boolean)`. Its final flags are `attack`, `messages` and `targetExceptions`; `true` means denial.
+- `IServerClaimsManagerAPI.get(ResourceLocation, BlockPos)` and `IPlayerChunkClaimAPI.getPlayerId()`.
+- `ServerPlayerDataAPI.from(ServerPlayer)`, `isClaimsAdminMode()` and `isClaimsModeratorMode()`.
+
+The released `ChunkProtection` implementation retains the existing full-access semantics: claim owners, configured full-access groups and authorized modes are evaluated by OPAC itself. The adapter still requires full access before the narrower block/entity checks, accepts only an explicit allowed result, and refuses API errors. No reflection fallback, policy change or claim bypass was needed for 0.33.0.
+
+The same archive's `MixinEntity`, `ServerCore`, `ChunkProtection` and `CommonEvents` confirm the portal boundary described above. OPAC checks ordinary Nether portal use inside `Entity.handlePortal`; its first section transition into another dimension does not independently enforce chunk-entry protection. Carry Everything must therefore keep its explicit access checks for every actual traveler at both endpoints. Full access remains a conservative sufficient condition for OPAC's portal policy. Creative spawner rules, actual-claim requirements for houses, placement provenance, loaded-chunk checks and ordinary break/place events remain separate requirements.
+
+### Harness compatibility and runtime gate
+
+The released command implementations support the existing test entry points: `/oclaims claim`, `/oclaims unclaim`, `/oparties create`, `/oparties member invite`, `/oparties join` using the latest invitation, and `/oparties leave`. The NeoForge packet handler registers its channel as optional and checks `hasChannel` before sending player payloads, preserving the existing protocol-client claim-test approach. This source observation does not establish GUI coverage.
+
+The rebuild must verify the actual loaded 0.33.0 artifact and its hash under NeoForge 21.1.249, including the combined Carry On runtime. Its hosted evidence must retain the owner/stranger source controls, denied destination with intact custody, Creative spawner positive and protection-negative controls, each passenger's portal permission, and native house source/destination/party checks. Packaged-JAR loading and observed runtime versions distinguish the rebuilt baseline from development-class or dependency-label checks.
+
+No local build, server or game was launched for this source audit. Consult the new hosted run and its reports for actual outcomes. Source inspection alone does not establish compatibility with a complete modpack, custom claim groups, or unknown addons.

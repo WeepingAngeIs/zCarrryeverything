@@ -5,6 +5,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.anya.carryeverything.house.HouseBodyEntity;
+import dev.anya.carryeverything.test.RuntimeProof;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -108,7 +109,7 @@ public final class RealClientProbe {
         ticks++;
         Minecraft minecraft = Minecraft.getInstance();
         try {
-            initialize();
+            initialize(minecraft);
             if (fatal != null) {
                 if (ticks % 20 == 0) writeState(minecraft);
                 return;
@@ -130,7 +131,7 @@ public final class RealClientProbe {
         }
     }
 
-    private static void initialize() throws IOException {
+    private static void initialize(Minecraft minecraft) throws IOException {
         if (control != null) return;
         String configured = System.getProperty("carryeverything.clientProbeControlDir", "");
         String workspace = System.getenv("GITHUB_WORKSPACE");
@@ -142,6 +143,13 @@ public final class RealClientProbe {
         }
         Files.createDirectories(requested);
         control = requested;
+        JsonObject proof = RuntimeProof.snapshot();
+        // Use the actual client game directory, independently of the shell cwd.
+        // Preserve the observation even when validation deliberately stops CI.
+        writeJson(minecraft.gameDirectory.toPath().resolve("runtime-proof.json"), proof);
+        if (!proof.get("valid").getAsBoolean()) {
+            throw new IllegalStateException("Packaged client runtime verification failed: " + proof.get("errors"));
+        }
     }
 
     private static void readCommand(Minecraft minecraft) throws IOException {
@@ -338,6 +346,7 @@ public final class RealClientProbe {
         result.addProperty("screen", minecraft.screen == null ? null : minecraft.screen.getClass().getName());
         result.addProperty("connected", minecraft.player != null && minecraft.level != null && minecraft.getConnection() != null);
         result.addProperty("fatal", fatal);
+        result.add("runtimeProof", RuntimeProof.snapshot());
         result.add("house", JSON.toJsonTree(dev.anya.carryeverything.house.client.HouseClient.observe()));
         JsonObject mods = new JsonObject();
         for (String id : new String[]{"minecraft", "neoforge", "carryeverything", "carryeverything_test", "carryon", "ftbchunks", "ftbteams", "ftblibrary", "architectury", "openpartiesandclaims"}) {

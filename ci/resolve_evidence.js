@@ -9,18 +9,32 @@ module.exports = async ({ github, context, core }) => {
   const repo = context.repo;
   const { data: sourceRun } = await github.rest.actions.getWorkflowRun({ ...repo, run_id: runId });
   if (pinned && sourceRun.head_sha !== pinned.commit) throw new Error('Pinned evidence commit mismatch');
+  const legacyRuns = new Set(['46515225082', '46520685887', '46532127374', '46536118185']);
+  let targetBaseline = null;
+  if (pinned) {
+    try {
+      targetBaseline = JSON.parse(cp.execFileSync('git', ['show', pinned.commit + ':ci/target-baseline.json'],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+    } catch (error) {
+      if (!legacyRuns.has(String(runId))) throw new Error('The tested source is missing its target baseline: ' + error.message);
+    }
+  } else {
+    targetBaseline = JSON.parse(fs.readFileSync('ci/target-baseline.json', 'utf8'));
+  }
   if (pinned) {
     // Packaging may change documentation and observation code, not the tested
     // production sources, dependency inputs or Gradle wrapper.
     cp.execFileSync('git', ['diff', '--exit-code', pinned.commit, 'HEAD', '--',
       'src/main', 'build.gradle', 'build.gradle.kts', 'gradle.properties',
-      'settings.gradle', 'settings.gradle.kts', 'gradle', 'gradlew', 'gradlew.bat'],
+      'settings.gradle', 'settings.gradle.kts', 'gradle', 'gradlew', 'gradlew.bat',
+      'ci/target-baseline.json', 'ci/setup_java.py'],
       { stdio: 'pipe' });
   }
+  const compatibilityProfiles = targetBaseline ? ['carryonTest', 'opacTest'] : ['carryonTest', 'ftbTest', 'opacTest'];
   const all = await github.paginate(github.rest.actions.listWorkflowRunArtifacts,
     { ...repo, run_id: runId, per_page: 100 });
   const allowed = new Set(['evidence', 'verified-jar', 'visual-evidence', 'house-visual-evidence',
-    'carryonTest', 'ftbTest', 'opacTest'].map(kind => 'carryeverything-' + kind + '-' + runId));
+    ...compatibilityProfiles].map(kind => 'carryeverything-' + kind + '-' + runId));
   const groups = new Map();
   for (const artifact of all) {
     if (artifact.expired || !allowed.has(artifact.name)) continue;
@@ -46,7 +60,8 @@ module.exports = async ({ github, context, core }) => {
   const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun,
     { ...repo, run_id: runId, filter: 'latest', per_page: 100 });
   const outcome = name => jobs.find(job => job.name === name)?.conclusion || 'unknown';
-  const compatibility = ['carryonTest', 'ftbTest', 'opacTest'].map(p => outcome('compatibility (' + p + ')'));
+  const compatibilityResults = Object.fromEntries(compatibilityProfiles.map(p => [p, outcome('compatibility (' + p + ')')]));
+  const compatibility = Object.values(compatibilityResults);
   const outcomes = {
     verify: outcome('verify'), visual: outcome('rendered_clients'), houseVisual: outcome('rendered_houses'),
     compatibility: compatibility.every(v => v === 'success') ? 'success'
@@ -57,6 +72,9 @@ module.exports = async ({ github, context, core }) => {
   const metadata = {
     sourceRunId: String(runId), sourceCommit: sourceRun.head_sha, sourceRunAttempt: sourceRun.run_attempt,
     sourceRunConclusion: sourceRun.conclusion, packagingOnly: evidenceOnly, jobs: outcomes,
+    targetBaseline, runtimeProofRequired: targetBaseline !== null,
+    compatibilityProfiles: compatibilityResults,
+    targetBaselineSource: targetBaseline ? { file: 'ci/target-baseline.json', commit: sourceRun.head_sha } : null,
     preservedFailedStartupArtifact: pinned ? pinned.preservedFailedStartupArtifact || null : null,
     sourceJobDetails: jobs.filter(j => j.name !== 'evidence_batch').map(j => ({
       id: j.id, name: j.name, status: j.status, conclusion: j.conclusion, html_url: j.html_url

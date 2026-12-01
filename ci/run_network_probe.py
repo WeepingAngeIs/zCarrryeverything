@@ -14,6 +14,7 @@ import struct
 import subprocess
 import sys
 import time
+import runtime_proof
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -116,18 +117,29 @@ def main() -> int:
     checkpoint = EVIDENCE / "restart-checkpoint.json"
     checkpoint.unlink(missing_ok=True)
     lifecycle = []
+    runtime_proofs = []
     profile = (["-PftbTest"] if os.environ.get("CARRY_TEST_FTB") == "true" else
                ["-PopacTest"] if os.environ.get("CARRY_TEST_OPAC") == "true" else [])
+    profile_name = profile[0][2:] if profile else "standalone"
+    with (EVIDENCE / "prepare-packaged-launch.log").open("w", encoding="utf-8") as output:
+        subprocess.run([str(ROOT / "gradlew"), "--no-daemon", *profile, "jar", "createNetworkServerLaunchScript"],
+                       cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT, timeout=720, check=True)
+    packaged = runtime_proof.packaged_jar()
+    env["CARRY_EXPECTED_JAR_SHA256"] = packaged["sha256"]
+    launch_files = runtime_proof.preserve_launch_files(EVIDENCE / "launch", ["NetworkServer"])
+    (EVIDENCE / "packaged-jar.json").write_text(json.dumps(packaged, indent=2), encoding="utf-8")
     phases = ["suite"] if profile else ["suite", "restart-resume"]
     overall_exit_code = 0
     for phase in phases:
         if phase == "restart-resume" and not checkpoint.exists():
             raise RuntimeError("Standalone suite did not leave a valid restart checkpoint")
         env["CARRY_TEST_PHASE"] = phase
+        live_proof = RUN / "runtime-proof.json"
+        live_proof.unlink(missing_ok=True)
         log_name = "dedicated-server.log" if phase == "suite" else "dedicated-server-restart.log"
         with (EVIDENCE / log_name).open("w", encoding="utf-8") as output:
             process = subprocess.Popen(
-                [str(ROOT / "gradlew"), "--no-daemon", *profile, "runNetworkServer"],
+                ["bash", str(ROOT / "build/moddev/runNetworkServer.sh")],
                 cwd=ROOT, env=env, stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT,
                 text=True,
             )
@@ -135,11 +147,26 @@ def main() -> int:
             lifecycle.append(record)
             try:
                 wait_port(25575, process)
+                proof = json.loads(live_proof.read_text(encoding="utf-8"))
+                runtime_proof.validate(proof, packaged, profile_name, "protocol server " + phase)
+                if proof["side"] != "DEDICATED_SERVER":
+                    raise RuntimeError("Protocol fixture did not start a dedicated server")
+                if runtime_proofs and proof["process"] == runtime_proofs[-1]["server"]["process"]:
+                    raise RuntimeError("Server restart reused an earlier process's runtime proof")
+                runtime_proofs.append({"phase": phase, "server": proof})
                 probe = subprocess.run(["node", "network_probe.js"], cwd=ROOT / "ci", env=env,
                                        timeout=720 if phase == "suite" else 120, check=False)
                 record["probeExitCode"] = probe.returncode
             finally:
                 record["shutdown"] = stop_server(process)
+                if live_proof.exists():
+                    (EVIDENCE / ("runtime-proof-" + phase + ".json")).write_bytes(live_proof.read_bytes())
+                report_path = EVIDENCE / "report.json"
+                observed_report = json.loads(report_path.read_text()) if report_path.exists() else {}
+                observed_report.update(packagedJar=packaged, runtimeProofs=runtime_proofs,
+                                       launchMode="packaged-jar", launchFiles=launch_files,
+                                       targetBaseline=runtime_proof.baseline())
+                report_path.write_text(json.dumps(observed_report, indent=2), encoding="utf-8")
                 (EVIDENCE / "server-lifecycle.json").write_text(json.dumps(lifecycle, indent=2), encoding="utf-8")
             if not record["shutdown"]["graceful"]:
                 raise RuntimeError("The server did not exit normally; restart persistence evidence is invalid")

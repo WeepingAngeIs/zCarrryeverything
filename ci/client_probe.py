@@ -2,9 +2,10 @@
 """Two actual NeoForge clients, software rendered on a standard Actions runner.
 
 Only an isolated offline localhost fixture world is accepted. ModDevGradle creates
-the native launch scripts once; clients then launch concurrently without competing
-Gradle builds. Gameplay comes from the test clients' normal Minecraft input/game
-mode paths. RCON prepares the fixture and observes independent server state.
+the native launch scripts once; production is discovered from the packaged JAR,
+while test fixtures remain a separate module. Every JVM records and checks that
+archive's actual mod-file, class CodeSources, resources, dependency hashes and JVM.
+Gameplay uses ordinary client input/game-mode paths. RCON observes server state.
 """
 from __future__ import annotations
 
@@ -21,8 +22,8 @@ import subprocess
 import sys
 import time
 import traceback
-import zipfile
 from typing import Callable, Any
+import runtime_proof
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -147,9 +148,18 @@ class Client:
         self.control.mkdir(parents=True, exist_ok=True)
         self.sequence = 0
         self.log = (EVIDENCE / (name + ".log")).open("w", encoding="utf-8")
+        # LWJGL's default extraction directory is shared across processes. The
+        # earlier hosted run observed a simultaneous-start native extraction
+        # failure, so each real client gets its own ordinary extraction folder.
+        native_directory = self.directory / "lwjgl-natives"
+        native_directory.mkdir(parents=True, exist_ok=True)
+        client_environment = environment.copy()
+        extraction_option = "-Dorg.lwjgl.system.SharedLibraryExtractPath=" + str(native_directory)
+        client_environment["JAVA_TOOL_OPTIONS"] = (client_environment.get("JAVA_TOOL_OPTIONS", "")
+                                                   + " " + json.dumps(extraction_option)).strip()
         self.process = subprocess.Popen(
             ["bash", str(BUILD / "moddev" / ("runClientProbe" + suffix.upper() + ".sh"))],
-            cwd=ROOT, env=environment, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True,
+            cwd=ROOT, env=client_environment, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True,
         )
 
     def state(self) -> dict:
@@ -270,24 +280,40 @@ def check(report: dict, name: str, **observed: Any) -> None:
 
 
 def record_packaged_jar() -> dict:
-    jars = [path for path in (BUILD / "libs").glob("carryeverything-*.jar") if not path.name.endswith("-sources.jar")]
-    require(len(jars) == 1, "Expected exactly one packaged player JAR from this build")
-    jar = jars[0]
-    compared = 0
-    with zipfile.ZipFile(jar) as archive:
-        for entry in archive.infolist():
-            if entry.is_dir() or entry.filename == "META-INF/MANIFEST.MF":
-                continue
-            output = BUILD / ("classes/java/main" if entry.filename.endswith(".class") else "resources/main") / entry.filename
-            require(output.is_file() and output.read_bytes() == archive.read(entry),
-                    "Packaged JAR differs from the main development output actually launched: " + entry.filename)
-            compared += 1
-    require(compared > 0, "No main files were matched against the packaged JAR")
-    result = {"file": jar.name, "bytes": jar.stat().st_size, "sha256": hashlib.sha256(jar.read_bytes()).hexdigest(),
-              "matchedMainOutputFiles": compared,
-              "launchMode": "ModDev development classes/resources from this same build; byte-matched against packaged JAR"}
+    result = runtime_proof.packaged_jar()
     save(EVIDENCE / "packaged-jar.json", result)
     return result
+
+
+def observe_runtime_session(rcon: Rcon, clients: list[Client], report: dict, phase: str) -> None:
+    """Check all three actual JVMs before gameplay, including each real restart."""
+    observed = {"phase": phase, "clients": {}}
+    for client in clients:
+        def ready() -> dict | None:
+            state = client.state()
+            return state if state.get("connected") and state.get("screen") is None \
+                and state.get("renderedWorldFrames", 0) >= 10 else None
+        state = eventually(ready, client.name + " packaged-JAR login and runtime proof", 240)
+        proof = state.get("runtimeProof", {})
+        runtime_proof.validate(proof, report["packagedJar"], PROFILE, client.name + " " + phase)
+        require(proof["side"] == "CLIENT", client.name + " did not observe the native client side")
+        observed["clients"][client.name] = proof
+    server = rcon.fixture()
+    observed["server"] = server.get("runtimeProof", {})
+    runtime_proof.validate(observed["server"], report["packagedJar"], PROFILE, "dedicated server " + phase)
+    require(observed["server"]["side"] == "DEDICATED_SERVER", "The server proof was not from a dedicated server")
+    processes = [observed["server"]["process"], *(proof["process"] for proof in observed["clients"].values())]
+    require(len({(process["pid"], process["startTime"]) for process in processes}) == 3,
+            "Runtime proof did not identify three separate actual JVM processes")
+    if report.get("runtimeProofs"):
+        previous = report["runtimeProofs"][-1]
+        require(previous["server"]["process"] != observed["server"]["process"]
+                and all(previous["clients"][name]["process"] != proof["process"]
+                        for name, proof in observed["clients"].items()),
+                "Normal restart reused stale runtime proof from an earlier process")
+    report.setdefault("runtimeProofs", []).append(observed)
+    save(EVIDENCE / ("runtime-proof-" + phase + ".json"), observed)
+    check(report, "packaged-jar-and-exact-runtime-" + phase, runtimeProof=observed)
 
 
 def capture(report: dict, rcon: Rcon, client: Client, scenario: str, label: str,
@@ -623,7 +649,7 @@ def main() -> int:
         raise SystemExit("This harness only runs on GitHub Actions; no local build or launch.")
     if not os.environ.get("DISPLAY"):
         raise SystemExit("Run this Actions harness under xvfb-run; actual rendering is required.")
-    if PROFILE not in {"standalone", "ftbTest", "carryonTest", "opacTest"}:
+    if PROFILE not in {"standalone", "ftbTest", "carryonTest", "opacTest", "unyieldingTest"}:
         raise SystemExit("Unknown optional client profile " + PROFILE)
     if SUITE not in {"carry", "house"}:
         raise SystemExit("Unknown rendered client suite " + SUITE)
@@ -640,7 +666,8 @@ def main() -> int:
                                "note": "Server/observer view distance is a visual capture preset, separate from headless performance and not a 100-player claim"},
               "entryPoints": ["native QuickPlay multiplayer", "KeyMapping", "MultiPlayerGameMode", "ordinary client commands"],
               "notCovered": ["Fae/Origins mod integration", "100 connected players", "house carrying", "human visual judgment", "FTB claim controls"],
-              "checks": [], "clients": {}, "screenshots": [], "lifecycle": {}}
+              "checks": [], "clients": {}, "screenshots": [], "lifecycle": {}, "runtimeProofs": [],
+              "targetBaseline": runtime_proof.baseline(), "launchMode": "packaged-jar"}
     if SUITE == "house":
         report["notCovered"].remove("house carrying")
         report["notCovered"].extend(["larger or chunk-scale house capacity", "arbitrary modded block entities", "live mechanics while a house moves"])
@@ -698,6 +725,7 @@ def main() -> int:
         clients = [Client("CarryA", "a", environment), Client("CarryB", "b", environment)]
         restart_observation["newClientPids"] = {client.name: client.process.pid for client in clients}
         save(EVIDENCE / "report.json", report)
+        observe_runtime_session(rcon, clients, report, "restart-" + str(restart_count))
         return rcon, clients[0], clients[1]
 
     try:
@@ -707,6 +735,8 @@ def main() -> int:
                             "jar", "createClientProbeServerLaunchScript", "createClientProbeALaunchScript", "createClientProbeBLaunchScript"],
                            cwd=ROOT, env=environment, stdout=output, stderr=subprocess.STDOUT, timeout=720, check=True)
         report["packagedJar"] = record_packaged_jar()
+        environment["CARRY_EXPECTED_JAR_SHA256"] = report["packagedJar"]["sha256"]
+        report["launchFiles"] = runtime_proof.preserve_launch_files(EVIDENCE / "launch", ["ClientProbeServer", "ClientProbeA", "ClientProbeB"])
         save(EVIDENCE / "report.json", report)
         server_log = (EVIDENCE / "dedicated-server.log").open("w", encoding="utf-8")
         server = subprocess.Popen(["bash", str(BUILD / "moddev" / "runClientProbeServer.sh")],
@@ -715,6 +745,7 @@ def main() -> int:
         rcon = Rcon()
         clients.append(Client("CarryA", "a", environment))
         clients.append(Client("CarryB", "b", environment))
+        observe_runtime_session(rcon, clients, report, "initial")
         if SUITE == "house":
             from house_client_probe import run_house_suite
             run_house_suite(rcon, clients[0], clients[1], report, restart_session)

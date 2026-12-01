@@ -8,7 +8,7 @@ group = 'dev.anya.carryeverything'
 base { archivesName = 'carryeverything' }
 java { toolchain.languageVersion = JavaLanguageVersion.of(21); withSourcesJar() }
 repositories { mavenCentral() }
-if (project.hasProperty('carryonTest') || project.hasProperty('opacTest')) {
+if (project.hasProperty('carryonTest') || project.hasProperty('opacTest') || project.hasProperty('unyieldingTest')) {
     repositories { maven { url = 'https://api.modrinth.com/maven'; content { includeGroup 'maven.modrinth' } } }
 }
 if (project.hasProperty('ftbTest')) {
@@ -21,12 +21,17 @@ if (project.hasProperty('ftbTest')) {
 sourceSets {
     gametest {
         compileClasspath += sourceSets.main.output
-        runtimeClasspath += sourceSets.main.output
     }
 }
 configurations {
     gametestImplementation.extendsFrom implementation
     gametestRuntimeOnly.extendsFrom runtimeOnly
+}
+
+tasks.named('jar', Jar) {
+    archiveClassifier = 'neoforge-' + project.neo_version
+    manifest { attributes('Implementation-Version': project.version, 'Implementation-Title': 'Carry Everything',
+        'CarryEverything-Target-Minecraft': '1.21.1', 'CarryEverything-Target-NeoForge': project.neo_version) }
 }
 
 neoForge {
@@ -44,6 +49,7 @@ neoForge {
         gameTestServer {
             type = 'gameTestServer'
             sourceSet = sourceSets.gametest
+            loadedMods = [mods.carryeverything_test]
             gameDirectory = file('build/gametest-server')
             systemProperty 'neoforge.enabledGameTestNamespaces', 'carryeverything_test'
             systemProperty 'carryeverything.test', 'true'
@@ -52,6 +58,7 @@ neoForge {
         networkServer {
             server()
             sourceSet = sourceSets.gametest
+            loadedMods = [mods.carryeverything_test]
             gameDirectory = file('build/network-server')
             programArgument '--nogui'
             systemProperty 'carryeverything.test', 'true'
@@ -60,6 +67,7 @@ neoForge {
         clientProbeServer {
             server()
             sourceSet = sourceSets.gametest
+            loadedMods = [mods.carryeverything_test]
             gameDirectory = file('build/client-probe-server')
             programArgument '--nogui'
             systemProperty 'carryeverything.test', 'true'
@@ -70,6 +78,7 @@ neoForge {
         clientProbeA {
             client()
             sourceSet = sourceSets.gametest
+            loadedMods = [mods.carryeverything_test]
             gameDirectory = file('build/client-probe-a')
             programArgument '--username'
             programArgument 'CarryA'
@@ -88,6 +97,7 @@ neoForge {
         clientProbeB {
             client()
             sourceSet = sourceSets.gametest
+            loadedMods = [mods.carryeverything_test]
             gameDirectory = file('build/client-probe-b')
             programArgument '--username'
             programArgument 'CarryB'
@@ -103,7 +113,17 @@ neoForge {
             jvmArgument '-Xms256M'
             jvmArgument '-Xmx1536M'
         }
-        configureEach { logLevel = org.slf4j.event.Level.INFO }
+        configureEach {
+            logLevel = org.slf4j.event.Level.INFO
+            if (name != 'client') {
+                systemProperty 'carryeverything.runtimeProfile', project.hasProperty('unyieldingTest') ? 'unyieldingTest'
+                    : project.hasProperty('carryonTest') ? 'carryonTest'
+                    : project.hasProperty('opacTest') ? 'opacTest'
+                    : project.hasProperty('ftbTest') ? 'ftbTest' : 'standalone'
+                systemProperty 'carryeverything.baseline', file('ci/target-baseline.json').absolutePath
+                systemProperty 'carryeverything.expectedJar', tasks.named('jar', Jar).get().archiveFile.get().asFile.absolutePath
+            }
+        }
     }
 }
 
@@ -111,8 +131,13 @@ dependencies {
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-    if (project.hasProperty('carryonTest')) gametestRuntimeOnly 'maven.modrinth:joEfVgkn:PV8oLZ1q'
-    if (project.hasProperty('opacTest')) gametestRuntimeOnly 'maven.modrinth:gF3BGWvG:neoforge-1.21.1-0.34.1'
+    // Gameplay launches discover the packaged production mod as a normal JAR.
+    // Main output remains a compile dependency of fixtures, never a runtime mod folder.
+    gametestRuntimeOnly files(tasks.named('jar'))
+    if (project.hasProperty('carryonTest') || project.hasProperty('unyieldingTest'))
+        gametestRuntimeOnly 'maven.modrinth:joEfVgkn:PV8oLZ1q'
+    if (project.hasProperty('opacTest') || project.hasProperty('unyieldingTest'))
+        gametestRuntimeOnly 'maven.modrinth:gF3BGWvG:yWmXD7GW'
     if (project.hasProperty('ftbTest')) {
         gametestRuntimeOnly 'dev.ftb.mods:ftb-chunks-neoforge:2101.1.24'
         gametestRuntimeOnly 'dev.ftb.mods:ftb-library-neoforge:2101.1.39'
@@ -129,7 +154,4 @@ processResources {
 tasks.withType(Jar).configureEach {
     preserveFileTimestamps = false
     reproducibleFileOrder = true
-}
-tasks.named('jar', Jar) {
-    manifest { attributes('Implementation-Version': project.version, 'Implementation-Title': 'Carry Everything') }
 }

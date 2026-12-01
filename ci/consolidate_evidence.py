@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 from pathlib import Path
+from runtime_proof import validate as validate_runtime_proof
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build" / "evidence-batch"
@@ -20,6 +21,8 @@ commit = os.environ["GITHUB_SHA"]
 source = json.loads((OUT / "SOURCE.json").read_text())
 evidence_run = str(source["sourceRunId"])
 evidence_commit = source["sourceCommit"]
+target_baseline = source.get("targetBaseline")
+runtime_required = source.get("runtimeProofRequired") is True
 base = "https://github.com/WeepingAngeIs/zCarrryeverything"
 historical_commits = {"46515225082": "3a67b17190b324220e69228cb886ce3ebd4a344f",
                       "46520685887": "c198105585733f0efb25409ff2a177a769e146c8",
@@ -28,7 +31,10 @@ historical_commits = {"46515225082": "3a67b17190b324220e69228cb886ce3ebd4a344f",
 captures = []
 reports = []
 binaries = []
+runtime_files = {}
 errors = []
+if runtime_required and not isinstance(target_baseline, dict):
+    errors.append("The current runtime proof gate is missing its tested target baseline.")
 
 # Selection metadata describes intended inputs. Require separately recorded
 # exact-ID downloads and their extracted contents before treating them as
@@ -71,9 +77,16 @@ for path in sorted(OUT.rglob("*")):
         raise SystemExit("A previous consolidated batch must never be a component input: " + relative)
     # No world, player save files, downloaded game assets, or authentication
     # stores are evidence inputs. Fail if an upstream artifact adds them.
-    if any(p in {"playerdata", "advancements", "stats", "assets", "libraries"} for p in path.relative_to(OUT).parts) \
-            or path.name in {"usercache.json", "server.properties", "launcher_accounts.json", "ops.json"}:
+    if any(p in {"playerdata", "advancements", "stats", "assets", "libraries", "region", "entities", "poi"}
+           for p in path.relative_to(OUT).parts) \
+            or path.name in {"usercache.json", "server.properties", "launcher_accounts.json", "ops.json",
+                             "level.dat", "level.dat_old", "session.lock"} \
+            or path.suffix.lower() in {".mca", ".mcc"}:
         raise SystemExit("Unexpected private/runtime data in evidence: " + relative)
+    if path.suffix.lower() == ".jar" and not path.name.startswith("carryeverything-"):
+        raise SystemExit("Downloaded game or dependency JARs are not evidence inputs: " + relative)
+    if path.name == "runtime-proof.json" and relative.startswith("current/"):
+        runtime_files[relative] = json.loads(path.read_text())
     if path.suffix.lower() == ".png":
         historical = relative.startswith("prior/")
         match = re.match(r"prior/[^/]*-(\d+)/", relative)
@@ -91,6 +104,7 @@ for path in sorted(OUT.rglob("*")):
                 raise SystemExit("Current capture does not match its recorded source or original bytes: " + relative)
         captures.append({"file": relative, "bytes": path.stat().st_size, "sha256": digest(path),
                          "runId": source_run, "commit": source_commit,
+                         "historical": historical,
                          "runUrl": base + "/actions/runs/" + source_run,
                          "scope": "Original in-game capture; see the corresponding visual report for its scenario and result."})
     if path.name == "report.json":
@@ -99,6 +113,13 @@ for path in sorted(OUT.rglob("*")):
                         "commit": data.get("commit"), "runId": data.get("runId", data.get("workflowRun", data.get("run_id"))),
                         "rendered": bool(data.get("rendered", False)),
                         "realNeoForgeClients": data.get("realNeoForgeClients", 0),
+                        "profile": data.get("profile"), "suite": data.get("suite"),
+                        "launchMode": data.get("launchMode"),
+                        "targetBaseline": data.get("targetBaseline"),
+                        "runtimeProofs": data.get("runtimeProofs", []),
+                        "lifecycle": data.get("lifecycle", {}),
+                        "tests": [{"name": test.get("name"), "status": test.get("status")}
+                                  for test in data.get("tests", [])],
                         "screenshots": data.get("screenshots", []),
                         "binary": data.get("binary", data.get("packagedJar"))})
     if path.suffix == ".jar" and not path.name.endswith("-sources.jar"):
@@ -132,6 +153,9 @@ for capture in captures:
                 capture["scenario"] = shot.get("scenario", shot.get("label", capture["scenario"]))
                 capture["visualReport"] = report["file"]
                 capture["visualJobStatus"] = report["status"]
+                capture["binary"] = shot.get("packagedJar", report["binary"])
+                capture["launchMode"] = report.get("launchMode") or (report["binary"] or {}).get("launchMode")
+                capture["targetBaseline"] = report.get("targetBaseline")
 current_binaries = [b for b in binaries if b["file"].startswith("current/")]
 if source["jobs"]["verify"] == "success" and len(current_binaries) != 1:
     errors.append("Successful verification must supply exactly one production JAR.")
@@ -151,13 +175,135 @@ for report in reports:
     elif current_binaries and not any(b["sha256"] == binary["sha256"] for b in current_binaries):
         errors.append("The rendered job's production JAR differs from the main verified JAR.")
 
+def packaged_identity(report=None):
+    if len(current_binaries) == 1:
+        binary = current_binaries[0]
+        return {"file": Path(binary["file"]).name, "bytes": binary["bytes"], "sha256": binary["sha256"]}
+    return report.get("binary") if report is not None else None
+
+
+def check_runtime(proof, packaged, profile, side, label):
+    if not isinstance(proof, dict) or not isinstance(packaged, dict):
+        errors.append(label + ": missing runtime observation or production archive identity")
+        return
+    if proof.get("commit") != evidence_commit or str(proof.get("runId")) != evidence_run:
+        errors.append(label + ": runtime observation belongs to a different tested commit or run")
+    if proof.get("side") != side:
+        errors.append(label + ": wrong running process side; expected " + side)
+    try:
+        validate_runtime_proof(proof, packaged, profile, label, target=target_baseline)
+    except (AssertionError, KeyError, TypeError, ValueError, AttributeError) as failure:
+        errors.append(str(failure))
+
+
+def require_runtime_file(relative, profile, side="DEDICATED_SERVER", expected_process=None, packaged=None):
+    proof = runtime_files.get(relative)
+    if proof is None:
+        errors.append("A successful runtime job is missing its original JVM proof: " + relative)
+        return
+    check_runtime(proof, packaged if packaged is not None else packaged_identity(), profile, side, relative)
+    if expected_process is not None and proof.get("process") != expected_process:
+        errors.append("The preserved JVM proof does not match the report's final process: " + relative)
+
+
+if runtime_required and isinstance(target_baseline, dict):
+    native_profile = target_baseline["scope"]["nativeProfile"]
+    successful_profiles = source.get("compatibilityProfiles", {})
+    # A GameTest process has no native client report. Its own in-process file is
+    # required, rather than assuming that the declared Gradle dependency loaded.
+    if source["jobs"]["verify"] == "success":
+        require_runtime_file("current/carryeverything-evidence-" + evidence_run + "/gametest-server/runtime-proof.json", "standalone")
+    if successful_profiles.get("carryonTest") == "success":
+        require_runtime_file("current/carryeverything-carryonTest-" + evidence_run + "/gametest-server/runtime-proof.json", "carryonTest")
+
+    required_reports = []
+    if source["jobs"]["verify"] == "success":
+        required_reports.append("current/carryeverything-evidence-" + evidence_run + "/network-evidence/report.json")
+    if successful_profiles.get("opacTest") == "success":
+        required_reports.append("current/carryeverything-opacTest-" + evidence_run + "/network-evidence/report.json")
+    for relative in required_reports:
+        matches = [report for report in reports if report["file"] == relative]
+        if len(matches) != 1 or matches[0]["status"] != "passed":
+            errors.append("A successful protocol job requires its exact passing report: " + relative)
+
+    for report in reports:
+        if not report["file"].startswith("current/") or report["status"] != "passed":
+            continue
+        if report.get("targetBaseline") != target_baseline or report.get("launchMode") != "packaged-jar":
+            errors.append("A current passing report does not identify the actual packaged target runtime: " + report["file"])
+        phases = report.get("runtimeProofs")
+        if not isinstance(phases, list) or not phases:
+            errors.append("A current passing report has no in-process runtime observations: " + report["file"])
+            continue
+        packaged = packaged_identity(report)
+        artifact_root = "/".join(report["file"].split("/")[:2])
+        if report["rendered"]:
+            expected_phases = ["initial"] + ["restart-" + str(i + 1)
+                                              for i in range(len(report["lifecycle"].get("restarts", [])))]
+            if report.get("profile") != native_profile:
+                errors.append("A passing native suite did not use the combined target profile: " + report["file"])
+            if report.get("realNeoForgeClients") != 2:
+                errors.append("A passing native suite did not report both actual NeoForge clients: " + report["file"])
+            if [phase.get("phase") for phase in phases] != expected_phases:
+                errors.append("Native runtime phases do not cover the initial process and every restart: " + report["file"])
+            process_ids = {"server": set(), "CarryA": set(), "CarryB": set()}
+            for phase in phases:
+                phase_processes = set()
+                observations = {"server": phase.get("server")}
+                clients = phase.get("clients", {})
+                if not isinstance(clients, dict) or set(clients) != {"CarryA", "CarryB"}:
+                    errors.append("A native runtime phase is missing one of the two actual clients: " + report["file"])
+                    clients = {}
+                observations.update({name: clients.get(name) for name in ("CarryA", "CarryB")})
+                for role, proof in observations.items():
+                    label = report["file"] + " " + str(phase.get("phase")) + " " + role
+                    check_runtime(proof, packaged, native_profile, "DEDICATED_SERVER" if role == "server" else "CLIENT", label)
+                    identity = tuple((proof or {}).get("process", {}).get(key) for key in ("pid", "startTime"))
+                    if identity in process_ids[role]:
+                        errors.append(label + ": restart reused the previous JVM identity")
+                    process_ids[role].add(identity)
+                    phase_processes.add(identity)
+                if len(phase_processes) != 3:
+                    errors.append("A native phase did not identify three distinct actual JVMs: " + report["file"])
+            final_phase = phases[-1]
+            for role, directory in (("server", "client-probe-server"), ("CarryA", "client-probe-a"), ("CarryB", "client-probe-b")):
+                proof = final_phase.get("server") if role == "server" else final_phase.get("clients", {}).get(role)
+                require_runtime_file(artifact_root + "/" + directory + "/runtime-proof.json", native_profile,
+                                     "DEDICATED_SERVER" if role == "server" else "CLIENT",
+                                     (proof or {}).get("process"), packaged)
+        else:
+            profile = {"standalone": "standalone", "actual-opac-claims": "opacTest"}.get(report.get("profile"))
+            if profile is None:
+                errors.append("Unexpected current protocol profile: " + str(report.get("profile")))
+                continue
+            expected_phases = ["suite", "restart-resume"] if profile == "standalone" else ["suite"]
+            if [phase.get("phase") for phase in phases] != expected_phases:
+                errors.append("Protocol runtime proof does not cover its actual launch/restart phases: " + report["file"])
+            process_ids = set()
+            for phase in phases:
+                proof = phase.get("server")
+                label = report["file"] + " " + str(phase.get("phase"))
+                check_runtime(proof, packaged, profile, "DEDICATED_SERVER", label)
+                identity = tuple((proof or {}).get("process", {}).get(key) for key in ("pid", "startTime"))
+                if identity in process_ids:
+                    errors.append(label + ": server restart did not provide a new JVM identity")
+                process_ids.add(identity)
+            require_runtime_file(artifact_root + "/network-server/runtime-proof.json", profile,
+                                 expected_process=(phases[-1].get("server") or {}).get("process"), packaged=packaged)
+
 index = {"commit": commit, "runId": run, "runUrl": base + "/actions/runs/" + run,
          "evidenceSource": source,
          "jobs": source["jobs"],
-         "captures": captures, "reports": reports, "binaries": binaries, "evidenceErrors": errors,
+         "captures": captures, "reports": reports, "binaries": binaries,
+         "runtimeProofFiles": [{"file": file, "profile": proof.get("profile"), "side": proof.get("side"),
+                                 "process": proof.get("process"), "valid": proof.get("valid"),
+                                 "sha256": digest(OUT / file)} for file, proof in sorted(runtime_files.items())],
+         "evidenceErrors": errors,
          "boundaries": ["Original PNG bytes are preserved, not illustrated, cropped, or annotated.",
                         "The packaging run is separate from the tested source run in evidenceSource/SOURCE.json. Reused captures keep their original run, commit and exact JAR identity.",
                         "Only selected original component artifacts are inputs; no previous consolidated batch is recursively imported. Superseded native startup evidence is retained separately.",
+                        "New target-baseline reports require in-process proof of the actual packaged JAR, exact JVM and loaded dependencies. Historical development-output byte matching remains a different verification mode.",
+                        "Current combined native core and house profiles are reported separately. Historical FTB results are not proof of the rebuilt Carry On/OPAC target.",
                         "Headless GameTests and protocol-client tests have no screenshot.",
                         "The original 100-entity stress result is a head-seat column from run 46515225082 and has no screenshot.",
                         "A later rendered 100-entity scene is separate visual evidence with its own count, geometry, commit and run.",
@@ -169,6 +315,8 @@ index = {"commit": commit, "runId": run, "runUrl": base + "/actions/runs/" + run
 (OUT / "EVIDENCE-INDEX.json").write_text(json.dumps(index, indent=2) + "\n")
 shutil.copy2(ROOT / "docs" / "profiling-scope.md", OUT / "PROFILING-AND-VISUAL-REVIEW.md")
 checkpoint = ROOT / "docs" / ("verification-" + evidence_run + ".md")
+if not checkpoint.is_file() and runtime_required:
+    checkpoint = ROOT / "docs" / "verification-unyielding-baseline.md"
 if checkpoint.is_file():
     shutil.copy2(checkpoint, OUT / "VERIFICATION.md")
 lines = ["# Carry Everything evidence batch", "", f"Packaging commit: `{commit}`", "",
@@ -183,7 +331,7 @@ lines += ["", "Each original PNG is listed with its SHA-256, source commit and r
           "The corresponding visual `report.json` identifies the scenario and any later failure. A capture is not a whole-suite pass.",
           "Historical artifacts are reused without rerunning their jobs. Current reports retain their independent pass/fail outcomes.",
           "The [profiling and visual-review addendum](PROFILING-AND-VISUAL-REVIEW.md) clarifies historical timing labels and the screenshot-discovered stale house view.",
-          "See [the verified checkpoint](VERIFICATION.md) for the complete current-build scope and remaining gaps.",
+          "See [the checkpoint](VERIFICATION.md) for its explicitly observed or pending scope and remaining gaps; raw reports remain authoritative for this run's outcomes.",
           "", "## Original build and gameplay job outcomes", ""]
 lines += [f"- {name}: {result}" for name, result in index["jobs"].items()]
 lines += ["", "## Original captures", "", "| File | Source run | SHA-256 |", "| --- | --- | --- |"]
