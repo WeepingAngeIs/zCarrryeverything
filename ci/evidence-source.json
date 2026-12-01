@@ -1,14 +1,62 @@
 {
-  "runId": 46536118185,
-  "commit": "188d6d329f7489ca19957445095e6af5af5423c7",
-  "artifacts": {
-    "carryeverything-evidence-46536118185": 15435126902,
-    "carryeverything-verified-jar-46536118185": 15435345270,
-    "carryeverything-visual-evidence-46536118185": 15434207894,
-    "carryeverything-house-visual-evidence-46536118185": 15433898170,
-    "carryeverything-carryonTest-46536118185": 15434036950,
-    "carryeverything-ftbTest-46536118185": 15433179406,
-    "carryeverything-opacTest-46536118185": 15434606374
+  "runId": 46607345739,
+  "commit": "8f2a0feef454bd7d3bb9cffa560903930b307cf4",
+  "components": [
+    {
+      "kind": "evidence",
+      "runId": 46604172027,
+      "commit": "765ea66cd8592478d16d2516a743ac5fe937e0b8",
+      "artifactId": 15465003603,
+      "jobId": 142492611269
+    },
+    {
+      "kind": "verified-jar",
+      "runId": 46604172027,
+      "commit": "765ea66cd8592478d16d2516a743ac5fe937e0b8",
+      "artifactId": 15465561786,
+      "jobId": 142492611269
+    },
+    {
+      "kind": "visual-evidence",
+      "runId": 46604172027,
+      "commit": "765ea66cd8592478d16d2516a743ac5fe937e0b8",
+      "artifactId": 15464798539,
+      "jobId": 142492610806
+    },
+    {
+      "kind": "house-visual-evidence",
+      "runId": 46604172027,
+      "commit": "765ea66cd8592478d16d2516a743ac5fe937e0b8",
+      "artifactId": 15465078661,
+      "jobId": 142492611129
+    },
+    {
+      "kind": "carryonTest",
+      "runId": 46604172027,
+      "commit": "765ea66cd8592478d16d2516a743ac5fe937e0b8",
+      "artifactId": 15464519429,
+      "jobId": 142492611250
+    },
+    {
+      "kind": "opacTest",
+      "runId": 46607345739,
+      "commit": "8f2a0feef454bd7d3bb9cffa560903930b307cf4",
+      "artifactId": 15466776991,
+      "jobId": 142503399592
+    }
+  ],
+  "productionJar": {
+    "file": "carryeverything-0.1.0-alpha.2-neoforge-21.1.249.jar",
+    "bytes": 341707,
+    "sha256": "e6b91b080ef8146687951995bf33001518908cb8eb5b2524a8c8c8e3d996d1bf"
   },
-  "preservedFailedStartupArtifact": 15434911805
+  "preservedFailures": [
+    {
+      "kind": "opacTest",
+      "runId": 46604172027,
+      "commit": "765ea66cd8592478d16d2516a743ac5fe937e0b8",
+      "artifactId": 15465616035,
+      "jobId": 142492611267
+    }
+  ]
 }

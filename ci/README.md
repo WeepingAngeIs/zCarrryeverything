@@ -29,6 +29,15 @@ development-output byte matching. Preserve those reports as historical evidence;
 do not turn that older check into a packaged-JAR launch claim. New runtime gates
 must pass before any rebuilt-target compatibility result is reported.
 
+The first matched run, `46604172027` / `765ea66cd8592478d16d2516a743ac5fe937e0b8`,
+passed the main gate, native core (12 checks), native house (40) and Carry On
+profile (15 GameTests). Its OPAC report passed all four scenarios, but a late
+expected disconnect callback failed after the packet stream had closed. The
+targeted recheck `46607345739` passed four scenarios and 22 assertions with
+clean protocol, RCON, packet-log and server shutdown. Successful jobs are reused
+without replay, and the failed original
+OPAC artifact is retained with its actual job conclusion.
+
 ## Evidence boundaries
 
 The network probe uses four independent TCP connections and the Minecraft 1.21.1
@@ -47,6 +56,13 @@ entity interaction and every other packet retain their normal decoders; any
 unexpected partial decoding, client disconnect or RCON failure aborts the suite.
 RCON commands and completion markers are serialized after a response, avoiding
 Minecraft's one-request-per-read RCON limitation.
+
+Final shutdown waits for both the protocol client's `end` event and its actual
+socket `close`, then closes RCON and awaits the packet stream's finish. The
+report is finalized only after these barriers. Unexpected disconnects and all
+protocol, socket, stream and timeout errors remain failures; an expected logout
+does not suppress transport errors. This prevents the observed OPAC logging race
+without weakening any gameplay assertion.
 
 Portal negatives are separate: the first refuses a member during preflight;
 the second permits preflight and vetoes that member's second travel event after
@@ -173,7 +189,20 @@ Fixture identities are isolated CI identities, not copied live players.
 
 The collector verifies exact source artifact IDs, ZIP digests and extraction
 receipts, rejects recursively imported prior batches, and keeps current core,
-current house and historical captures distinct. A fresh run's results never
-inherit the earlier checkpoint's pass counts. See
+current house and historical captures distinct. A targeted `[opac-recheck]`
+run uses `ci/reuse-verification.json` to select the five successful original
+components and only the new OPAC component. It first checks that production
+source, build inputs, target baseline and JDK setup have not changed. Every
+selected artifact has a source record containing its component kind, original
+run/commit, exact job and reuse flag; every current report, PNG sidecar and JVM
+proof is validated against its own origin and the same original production JAR.
+Original failures are downloaded separately with their own verified receipts
+and unchanged reports, even when gameplay passed before teardown failed.
+
+Future evidence-only collections can pin a `components` array in
+`ci/evidence-source.json`, with an exact artifact ID and job ID for each source.
+The collector does not relabel reused native screenshots or runtime proofs with
+the repair or packaging commit. A fresh run's results never inherit a different
+build's pass counts. See
 [`verification-unyielding-baseline.md`](../docs/verification-unyielding-baseline.md)
-for the new checkpoint's pending or observed status.
+for exact observed results, original source links and remaining limits.

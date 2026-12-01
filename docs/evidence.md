@@ -15,23 +15,52 @@ All game execution and builds use this repository's standard free GitHub-hosted 
 
 No test here establishes 100 connected players, the actual Fae/Origins implementation, or the complete Cobblemon Unyielding pack. Scale-attribute coverage is explicitly a geometry proxy. Synthetic protection events and registered test entities are identified as fixtures. Actual Carry On, FTB and OPAC profiles identify their publisher versions and separate results.
 
-## Target-baseline rebuild: separate verification required
+## Matched-target runtime and component origins
 
 The new alpha.2 target is **Minecraft 1.21.1, NeoForge 21.1.249, Java runtime
 21.0.13.1+2-LTS, Carry On 2.2.6 and Open Parties and Claims 0.33.0**. The
-[target-baseline checkpoint](verification-unyielding-baseline.md) starts with
-pending results. The previous checkpoint used NeoForge 21.1.268 and OPAC 0.34.1;
-its passing counts and binary hash do not establish the new target.
+[target-baseline checkpoint](verification-unyielding-baseline.md) now records
+actual packaged-JAR execution from commit
+`765ea66cd8592478d16d2516a743ac5fe937e0b8`,
+[run 46604172027](https://github.com/WeepingAngeIs/zCarrryeverything/actions/runs/46604172027).
+The 341,707-byte JAR is
+`carryeverything-0.1.0-alpha.2-neoforge-21.1.249.jar`, SHA-256
+`e6b91b080ef8146687951995bf33001518908cb8eb5b2524a8c8c8e3d996d1bf`.
+The main gate passed eight unit tests, ten server GameTests and 25 TCP scenarios
+with 121 assertions; native core passed 12 checks, native house passed 40, and
+the Carry On server profile passed 15 GameTests. These suite counts overlap and
+are not a total of distinct gameplay cases.
+
+The original OPAC report passed four scenarios and 22 assertions, but its job
+failed in protocol-log teardown. Its original report, exact artifact and failed
+job conclusion remain preserved. The targeted harness repair is
+[run 46607345739](https://github.com/WeepingAngeIs/zCarrryeverything/actions/runs/46607345739),
+commit `8f2a0feef454bd7d3bb9cffa560903930b307cf4`; it passed all four scenarios
+and 22 assertions with all four sockets, RCON and the packet log closed and
+probe/server exit codes zero. Its original
+[artifact 15466776991](https://github.com/WeepingAngeIs/zCarrryeverything/actions/runs/46607345739/artifacts/15466776991)
+retains the recheck origin and same production JAR identity. The
+[verified collection at the repair commit](https://github.com/WeepingAngeIs/zCarrryeverything/actions/runs/46607345739/artifacts/15466228175)
+passed with zero evidence errors; final documentation-only packaging records
+its own identity in `SOURCE.json` and `EVIDENCE-INDEX.json`.
+Only OPAC was rechecked. The five successful original
+components, including the deliverable and native screenshots, are reused by
+exact artifact/job ID without replaying their tests.
+
+The previous checkpoint used NeoForge 21.1.268 and OPAC 0.34.1; its passing
+counts and binary hash remain separate from this matched-target result.
 
 The earlier rendered jobs launched ModDev development classes/resources and
 compared their bytes against the archive. That remains accurately described as
-**development-output byte matching**. The new native jobs must load the actual
-player-facing production JAR. Each running server and both running clients must
-report the loader-selected mod file, its SHA-256 and byte size, representative
+**development-output byte matching**. The matched native jobs loaded the actual
+player-facing production JAR. Each running server and both running clients
+reported the loader-selected mod file, its SHA-256 and byte size, representative
 production class/resource origins, exact loaded mod versions and actual JVM
 identity. The delivered JAR must agree with all three processes; a successful
 build, a copied file in `mods`, or a declared dependency is not runtime proof.
-Normal process restarts must produce fresh observations from the new processes.
+The house suite's two normal restarts produced fresh valid observations from
+all three new processes: nine process proofs in total. Core has three. The
+original runtime proof files preserve exact JVM/dependency values and origins.
 
 Both new native suites use `unyieldingTest`, with Carry On 2.2.6 and OPAC 0.33.0
 loaded together. Core carrying and the disabled-by-default house prototype keep
@@ -44,6 +73,15 @@ modpack or the actual Fae implementation.
 The historical 100-pig branching images below are preserved unchanged. New
 headless column measurements identify their own server runtime and JAR. Reusing
 an old branching image does not verify the same geometry on the rebuilt target.
+
+The matched house report independently observed one actual house body in the
+server world and each client while held, then zero after placement/recovery.
+Its positive automatic scan was a three-block air-buffer fixture. The 55/56-cell
+house selections used the manual fallback for an ambiguous ground boundary.
+The six original house PNGs retain their own metadata and exact JAR hash. The
+final image shows the recovered world structure without the previous duplicate
+view. The interior capture is a close wall/floor corner, so native input and
+independent position/collision assertions provide the interior movement evidence.
 
 ## Reused original evidence
 
@@ -154,12 +192,18 @@ the visual job's packaged JAR matches the verified job's JAR when both are
 available. Its README keeps the per-job outcomes. A packaging success does not
 convert a failed gameplay job into a pass.
 
-The collector retains the tested source run, packaging run and source artifact
-IDs separately. New target-runtime requirements apply to new current reports;
+The collector retains the production build, verification/recheck run, packaging
+run and each component's original artifact/job IDs separately.
+`selectedArtifacts[].source` records `kind`, `runId`, `commit`, `job` and `reused`.
+Reports, PNG metadata and runtime proofs are checked against that component's
+original identity; every current production archive must match the selected
+main JAR. `preservedFailures` keeps the original OPAC teardown failure outside
+the selected successful components, without editing its report. A subsequent
+evidence-only manifest can pin a `components` array with mixed original sources.
+New target-runtime requirements apply to new current reports;
 historical reports and PNGs keep their original launch mode, dependency versions
-and limits. The previous `ci/evidence-source.json` pins are not relabelled as a
-new build. An evidence-only collection may use new pins only after those exact
-new source artifacts have been inspected.
+and limits. The evidence-only manifest pins inspected original component
+artifact/job IDs; it never relabels the older checkpoint as a new build.
 
 Only isolated test identities and fixture data are included. World/player save
 files, authentication stores, downloaded Minecraft/mod assets and credentials
