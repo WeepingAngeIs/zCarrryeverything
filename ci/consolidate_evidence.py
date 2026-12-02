@@ -494,7 +494,11 @@ if not checkpoint.is_file() and runtime_required:
 if checkpoint.is_file():
     shutil.copy2(checkpoint, OUT / "VERIFICATION.md")
 if size_gap is not None:
-    shutil.copy2(ROOT / "docs" / "verification-controlled-size.md", OUT / "SIZE-VERIFICATION.md")
+    size_checkpoint = (ROOT / "docs" / "verification-controlled-size.md").read_text(encoding="utf-8")
+    size_checkpoint = size_checkpoint.replace(
+        "](verification-unyielding-baseline.md)", "](VERIFICATION.md)")
+    (OUT / "SIZE-VERIFICATION.md").write_text(size_checkpoint, encoding="utf-8")
+    shutil.copy2(ROOT / "docs" / "fae-input-audit.md", OUT / "fae-input-audit.md")
 production_origin = source.get("productionSource") or component_by_kind["verified-jar"]["source"]
 lines = ["# Carry Everything evidence batch", "", f"Packaging commit: `{commit}`", "",
          f"[Evidence packaging run {run}]({index['runUrl']})", "",
