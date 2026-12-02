@@ -127,6 +127,8 @@ module.exports = async ({ github, context, core }) => {
       throw new Error('Reused component job was not successful: ' + spec.kind);
     if (preserveFailure && (job.status !== 'completed' || job.conclusion === 'success'))
       throw new Error('Preserved failed attempt does not identify a completed non-success job');
+    if (preserveFailure && spec.requireFailure && job.conclusion !== 'failure')
+      throw new Error('Pinned size failed attempt must identify an actual failed job');
     const origin = {
       kind: spec.kind, runId: String(spec.runId), commit: spec.commit,
       job: { id: job.id, name: job.name, status: job.status, conclusion: job.conclusion, url: job.html_url },
@@ -157,7 +159,11 @@ module.exports = async ({ github, context, core }) => {
     if (row) selected.push(row);
   }
   const preservedFailures = [];
-  for (const spec of (pinned?.preservedFailures || reuse?.preservedFailures || [])) {
+  const sizeFailedAttempts = sizePinned?.failedAttempts ?? [];
+  if (!Array.isArray(sizeFailedAttempts)) throw new Error('Pinned size failedAttempts must be an array');
+  const failureSpecifications = [...(pinned?.preservedFailures || reuse?.preservedFailures || []),
+    ...sizeFailedAttempts.map(spec => ({ ...spec, kind: 'size-visual-evidence', requireFailure: true }))];
+  for (const spec of failureSpecifications) {
     if (!Number.isSafeInteger(spec.artifactId) || !Number.isSafeInteger(spec.jobId))
       throw new Error('Preserved failure requires exact artifact and job IDs');
     const row = await resolveComponent(spec, true);
@@ -199,6 +205,8 @@ module.exports = async ({ github, context, core }) => {
     sizeGap: sizeGap ? { ...sizeSource.scope, originalArtifact: sizeSource,
       productionArchiveReused: true, fixtureBuildInputsDiffer: true,
       permittedFixtureBuildInputChanges: ['build.gradle'], protectedInputs,
+      failedAttempts: preservedFailures.filter(row => row.source.kind === 'size-visual-evidence')
+        .map(row => ({ artifactId: row.id, source: row.source, directory: row.directory })),
       component: componentJobs.get('size-visual-evidence') } : null,
     productionSource: componentJobs.get('verified-jar'),
     targetBaselineSource: targetBaseline ? { file: 'ci/target-baseline.json', commit: anchor.run.head_sha } : null,

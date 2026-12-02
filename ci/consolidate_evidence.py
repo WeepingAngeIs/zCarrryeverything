@@ -158,8 +158,14 @@ for path in sorted(OUT.rglob("*")):
         raise SystemExit("Unexpected private/runtime data in evidence: " + relative)
     if path.suffix.lower() == ".jar" and not path.name.startswith("carryeverything-"):
         raise SystemExit("Downloaded game or dependency JARs are not evidence inputs: " + relative)
-    if path.name == "runtime-proof.json" and relative.startswith("current/"):
-        runtime_files[relative] = json.loads(path.read_text())
+    artifact_root = "/".join(relative.split("/")[:2])
+    if path.name == "runtime-proof.json" and (relative.startswith("current/") or artifact_root in preserved_roots):
+        proof = json.loads(path.read_text())
+        runtime_files[relative] = proof
+        if artifact_root in preserved_roots:
+            original = preserved_roots[artifact_root]
+            if proof.get("commit") != original["commit"] or str(proof.get("runId")) != str(original["runId"]):
+                errors.append("Preserved failed runtime observation disagrees with its original job: " + relative)
     if path.suffix.lower() == ".png":
         historical = relative.startswith("prior/")
         origin = origin_for(relative)
@@ -189,6 +195,7 @@ for path in sorted(OUT.rglob("*")):
     if path.name == "report.json":
         data = json.loads(path.read_text())
         reports.append({"file": relative, "status": data.get("status"), "source": origin_for(relative),
+                        "preservedFailure": artifact_root in preserved_roots,
                         "commit": data.get("commit"), "runId": data.get("runId", data.get("workflowRun", data.get("run_id"))),
                         "rendered": bool(data.get("rendered", False)),
                         "realNeoForgeClients": data.get("realNeoForgeClients", 0),
@@ -458,6 +465,7 @@ index = {"commit": commit, "runId": run, "runUrl": base + "/actions/runs/" + run
          "runtimeProofFiles": [{"file": file, "profile": proof.get("profile"), "side": proof.get("side"),
                                  "process": proof.get("process"), "valid": proof.get("valid"),
                                  "source": origin_for(file),
+                                 "preservedFailure": "/".join(file.split("/")[:2]) in preserved_roots,
                                  "sha256": digest(OUT / file)} for file, proof in sorted(runtime_files.items())],
          "evidenceErrors": errors,
          "boundaries": ["Original PNG bytes are preserved, not illustrated, cropped, or annotated.",
