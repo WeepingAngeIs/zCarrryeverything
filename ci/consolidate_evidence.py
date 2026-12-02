@@ -25,11 +25,16 @@ target_baseline = source.get("targetBaseline")
 runtime_required = source.get("runtimeProofRequired") is True
 size_gap = source.get("sizeGap")
 branch_gap = source.get("branchGap")
+handoff_gap = source.get("handoffGap")
 SIZE_KIND = "size-visual-evidence"
 BRANCH_KIND = "branch-visual-evidence"
+HANDOFF_KIND = "handoff-visual-evidence"
+NARROW_KINDS = {SIZE_KIND, BRANCH_KIND, HANDOFF_KIND}
 SIZE_FLAGS = {"actualFaeTested": False, "controlledSizeOnly": True,
               "faeProfileStatus": "missing-effective-profile-and-unconfirmed-provider-hosting"}
 BRANCH_FLAGS = {**SIZE_FLAGS, "controlledSizeOnly": False, "normalSizeBranchOnly": True}
+HANDOFF_FLAGS = {**SIZE_FLAGS, "controlledSizeOnly": False, "normalSizeHandoffOnly": True}
+NARROW_FLAGS = {SIZE_KIND: SIZE_FLAGS, BRANCH_KIND: BRANCH_FLAGS, HANDOFF_KIND: HANDOFF_FLAGS}
 
 
 def size_scope_matches(value):
@@ -44,7 +49,15 @@ def branch_scope_matches(value):
 
 
 def narrow_scope_matches(kind, value):
+    if kind == HANDOFF_KIND:
+        return handoff_scope_matches(value)
     return branch_scope_matches(value) if kind == BRANCH_KIND else size_scope_matches(value)
+
+
+def handoff_scope_matches(value):
+    return (value.get("actualFaeTested") is False and value.get("controlledSizeOnly") is False
+            and value.get("normalSizeHandoffOnly") is True
+            and value.get("faeProfileStatus") == HANDOFF_FLAGS["faeProfileStatus"])
 
 
 base = "https://github.com/WeepingAngeIs/zCarrryeverything"
@@ -73,6 +86,10 @@ if branch_gap is not None and (size_gap is None or not isinstance(branch_gap, di
         or branch_gap.get("suite") != "branch-only" or not branch_scope_matches(branch_gap)
         or branch_gap.get("productionArchiveReused") is not True):
     raise SystemExit("The normal-size branch component must retain its independent scope and original archive")
+if handoff_gap is not None and (branch_gap is None or not isinstance(handoff_gap, dict)
+        or handoff_gap.get("suite") != "handoff-only" or not handoff_scope_matches(handoff_gap)
+        or handoff_gap.get("productionArchiveReused") is not True):
+    raise SystemExit("The native handoff component must retain its narrow scope and original archive")
 
 # The repair/packaging run is not the source of every component. Keep the
 # original job identity beside each artifact instead of relabeling its contents.
@@ -249,10 +266,10 @@ for path in sorted(OUT.rglob("*")):
                          "source": origin,
                          "runUrl": base + "/actions/runs/" + source_run,
                          "scope": "Original in-game capture; see the corresponding visual report for its scenario and result."})
-        if origin["kind"] in {SIZE_KIND, BRANCH_KIND}:
+        if origin["kind"] in NARROW_KINDS:
             if size_gap is None or not narrow_scope_matches(origin["kind"], metadata):
                 raise SystemExit("Narrow native PNG metadata must retain its exact missing-Fae scope: " + relative)
-            captures[-1].update(BRANCH_FLAGS if origin["kind"] == BRANCH_KIND else SIZE_FLAGS)
+            captures[-1].update(NARROW_FLAGS[origin["kind"]])
             captures[-1]["productionOrigin"] = metadata.get("packagedJar", {}).get("productionOrigin")
     if path.name == "report.json":
         data = json.loads(path.read_text())
@@ -265,6 +282,7 @@ for path in sorted(OUT.rglob("*")):
                         "profile": data.get("profile"), "suite": data.get("suite"),
                         **{key: data.get(key) for key in SIZE_FLAGS},
                         "normalSizeBranchOnly": data.get("normalSizeBranchOnly"),
+                        "normalSizeHandoffOnly": data.get("normalSizeHandoffOnly"),
                         "launchMode": data.get("launchMode"),
                         "targetBaseline": data.get("targetBaseline"),
                         "runtimeProofs": data.get("runtimeProofs", []),
@@ -281,7 +299,7 @@ for path in sorted(OUT.rglob("*")):
                          "source": origin_for(relative)})
 
 for job, artifact_kind in (("visual", "visual-evidence"), ("houseVisual", "house-visual-evidence"),
-                           ("sizeVisual", SIZE_KIND), ("branchVisual", BRANCH_KIND)):
+                           ("sizeVisual", SIZE_KIND), ("branchVisual", BRANCH_KIND), ("handoffVisual", HANDOFF_KIND)):
     if source["jobs"].get(job) != "success":
         continue
     expected = component_path(artifact_kind, "client-evidence/report.json")
@@ -322,10 +340,10 @@ for capture in captures:
                 capture["binary"] = shot.get("packagedJar", report["binary"])
                 capture["launchMode"] = report.get("launchMode") or (report["binary"] or {}).get("launchMode")
                 capture["targetBaseline"] = report.get("targetBaseline")
-                if capture["source"]["kind"] in {SIZE_KIND, BRANCH_KIND}:
+                if capture["source"]["kind"] in NARROW_KINDS:
                     if capture.get("productionOrigin") != (report["binary"] or {}).get("productionOrigin"):
                         errors.append("Narrow native PNG has a different original archive receipt: " + capture["file"])
-    if capture["source"]["kind"] in {SIZE_KIND, BRANCH_KIND} and "visualReport" not in capture:
+    if capture["source"]["kind"] in NARROW_KINDS and "visualReport" not in capture:
         errors.append("Narrow native PNG is not present in its original visual report: " + capture["file"])
 current_binaries = [b for b in binaries if b["file"].startswith("current/")]
 if source["jobs"]["verify"] == "success" and len(current_binaries) != 1:
@@ -344,6 +362,10 @@ for report in reports:
         if (branch_gap is None or report["suite"] != "branch-only" or report["profile"] != "unyieldingTest"
                 or not branch_scope_matches(report)):
             errors.append("The branch report must identify normal-size branch/reconnect only and missing Fae coverage: " + report["file"])
+    if origin["kind"] == HANDOFF_KIND:
+        if (handoff_gap is None or report["suite"] != "handoff-only" or report["profile"] != "unyieldingTest"
+                or not handoff_scope_matches(report)):
+            errors.append("The handoff report must identify only the normal-size handoff and missing Fae coverage: " + report["file"])
     if not report["rendered"]:
         continue
     if origin["job"]["conclusion"] == "success" and report["status"] != "passed":
@@ -470,7 +492,7 @@ if runtime_required and isinstance(target_baseline, dict):
         if report["rendered"]:
             expected_phases = ["initial"] + ["restart-" + str(i + 1)
                                               for i in range(len(report["lifecycle"].get("restarts", [])))]
-            if report["source"]["kind"] in {SIZE_KIND, BRANCH_KIND}:
+            if report["source"]["kind"] in NARROW_KINDS:
                 validate_original_input(report, artifact_root)
                 packaged = report["binary"]
                 expected_phases = ["initial"]
@@ -531,6 +553,7 @@ index = {"commit": commit, "runId": run, "runUrl": base + "/actions/runs/" + run
          "evidenceSource": source,
          "sizeGap": size_gap,
          "branchGap": branch_gap,
+         "handoffGap": handoff_gap,
          "jobs": source["jobs"],
          "captures": captures, "reports": reports, "binaries": binaries,
          "reportingErrata": [report["reportingErratum"] for report in reports if "reportingErratum" in report],
@@ -560,8 +583,12 @@ if size_gap is not None:
         "Existing carry, house, provider and 100-entity evidence is reused without replaying those suites."]
 if branch_gap is not None:
     index["boundaries"] += [
-        "The new branch-only component uses two normal-size real players and two vanilla pigs. It exercises native nested/simultaneous carry, clearances and middle-carrier disconnect/reconnect. The completed controlled-scale suite is reused unchanged and not repeated.",
+        "The separately identified branch-only component uses two normal-size real players and two vanilla pigs. It exercises native nested/simultaneous carry, clearances and middle-carrier disconnect/reconnect. The completed controlled-scale suite is reused unchanged and not repeated.",
         "The branch component is not actual Fae coverage. Server collision observations allow a 0.002-block contact tolerance; client checks cover settled snapshots, not every predicted frame."]
+if handoff_gap is not None:
+    index["boundaries"] += [
+        "The handoff-only component uses two normal-size real players and the same single vanilla pig. A seated receiver accepts and returns the mob through ordinary release and glove pickup; attempts to take an already-held mob must retain its existing carrier. This is not a three-player or player-as-payload handoff.",
+        "Existing core carry, branch/reconnect, controlled scale, house, integration and stress results are reused at their original identities. Actual Fae coverage remains unavailable. Handoff observations cover completed server ticks and settled native client states, with 0.002-block server contact tolerance and no audible pop assessment."]
 (OUT / "EVIDENCE-INDEX.json").write_text(json.dumps(index, indent=2) + "\n")
 shutil.copy2(ROOT / "docs" / "profiling-scope.md", OUT / "PROFILING-AND-VISUAL-REVIEW.md")
 checkpoint = ROOT / "docs" / ("verification-" + evidence_run + ".md")
@@ -580,6 +607,11 @@ if branch_gap is not None:
     branch_checkpoint = branch_checkpoint.replace(
         "](verification-controlled-size.md)", "](SIZE-VERIFICATION.md)")
     (OUT / "BRANCH-VERIFICATION.md").write_text(branch_checkpoint, encoding="utf-8")
+if handoff_gap is not None:
+    handoff_checkpoint = (ROOT / "docs" / "verification-native-handoff.md").read_text(encoding="utf-8")
+    handoff_checkpoint = handoff_checkpoint.replace(
+        "](verification-native-branch.md)", "](BRANCH-VERIFICATION.md)")
+    (OUT / "HANDOFF-VERIFICATION.md").write_text(handoff_checkpoint, encoding="utf-8")
 if index["reportingErrata"]:
     shutil.copy2(ROOT / "ci" / "branch-report-erratum.json", OUT / "BRANCH-REPORT-ERRATUM.json")
 production_origin = source.get("productionSource") or component_by_kind["verified-jar"]["source"]
@@ -610,8 +642,12 @@ if size_gap is not None:
               "See [the size-only checkpoint](SIZE-VERIFICATION.md) and its component report for the actual result. The existing baseline checkpoint and all earlier source identities remain separate."]
 if branch_gap is not None:
     lines += ["", "## Independent normal-size native branch", "",
-              "The existing scale result is reused unchanged. The new branch-only report uses ordinary-size real players and vanilla mobs for nested carry, full-tree clearance and a native middle-carrier reconnect.",
+              "The existing scale result is reused unchanged. The separately identified branch-only report uses ordinary-size real players and vanilla mobs for nested carry, full-tree clearance and a native middle-carrier reconnect.",
               "See [the branch checkpoint](BRANCH-VERIFICATION.md) for the actual outcome and original evidence; no actual Fae pass is claimed."]
+if handoff_gap is not None:
+    lines += ["", "## Native seated mob handoff", "",
+              "This handoff-only component adds one independent two-client mob exchange with an anchored seated receiver, guarded pickup before release, and ordinary drop/pickup in both directions. Existing gameplay suites are not replayed.",
+              "See [the handoff checkpoint](HANDOFF-VERIFICATION.md) and its original report/captures for the actual result. No actual Fae, three-player or player-as-payload handoff pass is claimed."]
 if index["reportingErrata"]:
     lines += ["", "### Original branch report summary erratum", "",
               "The original branch report left `rendered=false` and `realNeoForgeClients=0` at their initial values, although its per-client observations, runtime proofs and four original PNGs record two rendering native clients. This made the first collector job fail; the gameplay job itself passed.",

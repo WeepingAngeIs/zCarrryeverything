@@ -107,6 +107,7 @@ public final class NetworkFixture {
     private static int branchObservedTicks, branchCollisionTicks, branchHazardTicks, branchNoPhysicsTicks;
     private static final Map<String, Float> branchMinimumHealth = new LinkedHashMap<>();
     private static JsonObject branchFirstUnsafe;
+    private static final Map<String, Integer> HANDOFF_INTERACTIONS = new LinkedHashMap<>();
     private static final Map<MinecraftServer, ServerPhaseTiming> SERVER_PHASE_TIMINGS = new WeakHashMap<>();
 
     private static final class ServerPhaseTiming {
@@ -167,10 +168,10 @@ public final class NetworkFixture {
         }
     }
 
-    /** Normal-size native branch observations, independent of the completed scale suite. */
+    /** Normal-size native observations, independent of the completed scale suite. */
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void observeNativeBranch(ServerTickEvent.Post event) {
-        if (!stage.equals("real-client-branch")) return;
+        if (!stage.equals("real-client-branch") && !stage.equals("real-client-handoff")) return;
         MinecraftServer server = event.getServer();
         List<LivingEntity> members = new ArrayList<>();
         for (String name : List.of("CarryA", "CarryB")) {
@@ -198,6 +199,16 @@ public final class NetworkFixture {
             JsonArray bodies = new JsonArray();
             for (LivingEntity member : members) bodies.add(entityState(member, CarryManager.get(server)));
             branchFirstUnsafe.add("bodies", bodies);
+        }
+    }
+
+    /** Observation only; counts include the production protection probe's event. */
+    @SubscribeEvent(priority = EventPriority.LOWEST, receiveCanceled = true)
+    public static void observeHandoffInteraction(PlayerInteractEvent.EntityInteract event) {
+        if (stage.equals("real-client-handoff") && event.getEntity() instanceof ServerPlayer player
+                && event.getHand() == InteractionHand.MAIN_HAND
+                && event.getTarget().getUUID().equals(FIXTURES.get("handoff-pig"))) {
+            HANDOFF_INTERACTIONS.merge(player.getScoreboardName(), 1, Integer::sum);
         }
     }
 
@@ -396,6 +407,23 @@ public final class NetworkFixture {
         }
         switch (requested) {
             case "tree", "logout", "death", "reset", "real-client", "chunk-boundary" -> { }
+            case "real-client-handoff" -> {
+                // Prepare one ordinary mob only. Players create every carry
+                // relationship through their native glove interactions.
+                Pig pig = EntityType.PIG.create(level);
+                if (pig == null) throw new IllegalStateException("Could not prepare vanilla handoff pig");
+                pig.moveTo(2.5, 65, 2.5, 0, 0);
+                pig.setNoAi(true);
+                pig.setPersistenceRequired();
+                pig.addTag("carry-ci");
+                pig.addTag("carry-ci-handoff");
+                level.addFreshEntity(pig);
+                FIXTURES.put("handoff-pig", pig.getUUID());
+                branchObservedTicks = branchCollisionTicks = branchHazardTicks = branchNoPhysicsTicks = 0;
+                branchMinimumHealth.clear();
+                branchFirstUnsafe = null;
+                HANDOFF_INTERACTIONS.clear();
+            }
             case "real-client-branch" -> {
                 // Two ordinary-size players and two vanilla mobs. Only native
                 // glove interactions may attach them; no carry graph is seeded.
@@ -789,7 +817,7 @@ public final class NetworkFixture {
             if (entity != null) fixtures.add(entry.getKey(), entityState(entity, manager));
         }
         result.add("fixtures", fixtures);
-        if (stage.equals("real-client-branch")) {
+        if (stage.equals("real-client-branch") || stage.equals("real-client-handoff")) {
             JsonObject branch = new JsonObject();
             branch.addProperty("actualFaeTested", false);
             branch.addProperty("controlledSizeOnly", false);
@@ -806,12 +834,18 @@ public final class NetworkFixture {
             if (branchFirstUnsafe != null) branch.add("firstUnsafe", branchFirstUnsafe.deepCopy());
             List<String> pigs = new ArrayList<>();
             for (ServerLevel world : server.getAllLevels()) for (Entity entity : world.getAllEntities()) {
-                if (entity.getType() == EntityType.PIG && entity.getTags().contains("carry-ci-branch") && entity.isAlive())
+                String tag = stage.equals("real-client-handoff") ? "carry-ci-handoff" : "carry-ci-branch";
+                if (entity.getType() == EntityType.PIG && entity.getTags().contains(tag) && entity.isAlive())
                     pigs.add(entity.getStringUUID());
             }
             pigs.sort(String::compareTo);
             branch.add("independentWorldPigUuids", JSON.toJsonTree(pigs));
-            result.add("nativeBranch", branch);
+            if (stage.equals("real-client-handoff")) {
+                branch.addProperty("normalSizeHandoffOnly", true);
+                branch.add("interactionEvents", JSON.toJsonTree(HANDOFF_INTERACTIONS));
+                branch.addProperty("interactionCountScope", "Observed entity-interaction events include production protection probes; they are not a click count");
+                result.add("nativeHandoff", branch);
+            } else result.add("nativeBranch", branch);
         }
         JsonArray stress = new JsonArray();
         int liveStress = 0;

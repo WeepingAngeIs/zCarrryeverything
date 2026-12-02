@@ -7,14 +7,18 @@ module.exports = async ({ github, context, core }) => {
   const opacRecheck = process.env.CARRY_OPAC_RECHECK === 'true';
   const sizeGap = process.env.CARRY_SIZE_GAP === 'true';
   const branchGap = process.env.CARRY_BRANCH_GAP === 'true';
+  const handoffGap = process.env.CARRY_HANDOFF_GAP === 'true';
+  if (handoffGap && !branchGap) throw new Error('Handoff collection must retain the pinned branch evidence');
   if (branchGap && !sizeGap) throw new Error('Branch collection must retain the pinned size evidence');
   if (opacRecheck && (evidenceOnly || sizeGap)) throw new Error('OPAC-recheck mode is separate from evidence-only and size-gap modes');
   const pinned = evidenceOnly || sizeGap ? JSON.parse(fs.readFileSync('ci/evidence-source.json', 'utf8')) : null;
   const reuse = opacRecheck ? JSON.parse(fs.readFileSync('ci/reuse-verification.json', 'utf8')) : null;
   const sizeSource = sizeGap ? JSON.parse(fs.readFileSync('ci/size-gap-source.json', 'utf8')) : null;
   const sizePinned = sizeGap && (evidenceOnly || branchGap) ? JSON.parse(fs.readFileSync('ci/size-gap-evidence.json', 'utf8')) : null;
-  const branchPinned = branchGap && evidenceOnly ? JSON.parse(fs.readFileSync('ci/branch-gap-evidence.json', 'utf8')) : null;
-  const runId = branchGap ? (branchPinned ? branchPinned.runId : context.runId)
+  const branchPinned = branchGap && (evidenceOnly || handoffGap) ? JSON.parse(fs.readFileSync('ci/branch-gap-evidence.json', 'utf8')) : null;
+  const handoffPinned = handoffGap && evidenceOnly ? JSON.parse(fs.readFileSync('ci/handoff-gap-evidence.json', 'utf8')) : null;
+  const runId = handoffGap ? (handoffPinned ? handoffPinned.runId : context.runId)
+    : branchGap ? (branchPinned ? branchPinned.runId : context.runId)
     : sizeGap ? (sizePinned ? sizePinned.runId : context.runId) : pinned ? pinned.runId : context.runId;
   const repo = context.repo;
   const legacyRuns = new Set(['46515225082', '46520685887', '46532127374', '46536118185']);
@@ -22,7 +26,8 @@ module.exports = async ({ github, context, core }) => {
     evidence: 'verify', 'verified-jar': 'verify', 'visual-evidence': 'rendered_clients',
     'house-visual-evidence': 'rendered_houses', carryonTest: 'compatibility (carryonTest)',
     opacTest: 'compatibility (opacTest)', ftbTest: 'compatibility (ftbTest)',
-    'size-visual-evidence': 'rendered_size', 'branch-visual-evidence': 'rendered_branch'
+    'size-visual-evidence': 'rendered_size', 'branch-visual-evidence': 'rendered_branch',
+    'handoff-visual-evidence': 'rendered_handoff'
   };
   const cache = new Map();
   async function sourceRun(id) {
@@ -38,7 +43,7 @@ module.exports = async ({ github, context, core }) => {
     return cache.get(key);
   }
   const anchor = await sourceRun(runId);
-  const anchorPin = branchGap ? branchPinned : sizeGap ? sizePinned : pinned;
+  const anchorPin = handoffGap ? handoffPinned : branchGap ? branchPinned : sizeGap ? sizePinned : pinned;
   if (anchorPin && anchor.run.head_sha !== anchorPin.commit) throw new Error('Pinned verification commit mismatch');
   const protectedInputs = ['src/main', 'build.gradle.kts', 'gradle.properties',
     'settings.gradle', 'settings.gradle.kts', 'gradle', 'gradlew', 'gradlew.bat',
@@ -62,6 +67,7 @@ module.exports = async ({ github, context, core }) => {
   const requiredKinds = ['evidence', 'verified-jar', 'visual-evidence', 'house-visual-evidence', ...compatibilityProfiles];
   if (sizeGap) requiredKinds.push('size-visual-evidence');
   if (branchGap) requiredKinds.push('branch-visual-evidence');
+  if (handoffGap) requiredKinds.push('handoff-visual-evidence');
   let specifications;
   if (sizeGap) {
     if (!targetBaseline || !Array.isArray(pinned.components))
@@ -81,6 +87,8 @@ module.exports = async ({ github, context, core }) => {
       : { kind: 'size-visual-evidence', runId, commit: anchor.run.head_sha });
     if (branchGap) specifications.push(branchPinned ? { ...branchPinned, kind: 'branch-visual-evidence', requireSuccess: true }
       : { kind: 'branch-visual-evidence', runId, commit: anchor.run.head_sha });
+    if (handoffGap) specifications.push(handoffPinned ? { ...handoffPinned, kind: 'handoff-visual-evidence', requireSuccess: true }
+      : { kind: 'handoff-visual-evidence', runId, commit: anchor.run.head_sha });
   } else if (pinned && Array.isArray(pinned.components)) {
     specifications = pinned.components;
   } else if (reuse) {
@@ -106,7 +114,7 @@ module.exports = async ({ github, context, core }) => {
       || specifications.some(spec => !requiredKinds.includes(spec.kind)))
     throw new Error('The component manifest must contain exactly one of every required kind');
   if (pinned?.components && specifications.filter(spec => evidenceOnly || !sizeGap
-      || spec.kind !== (branchGap ? 'branch-visual-evidence' : 'size-visual-evidence'))
+      || spec.kind !== (handoffGap ? 'handoff-visual-evidence' : branchGap ? 'branch-visual-evidence' : 'size-visual-evidence'))
       .some(spec => !Number.isSafeInteger(spec.artifactId) || !Number.isSafeInteger(spec.jobId)))
     throw new Error('Pinned components require exact artifact and job IDs');
   if (reuse && specifications.filter(spec => spec.kind !== 'opacTest')
@@ -169,11 +177,14 @@ module.exports = async ({ github, context, core }) => {
   const preservedFailures = [];
   const sizeFailedAttempts = sizePinned?.failedAttempts ?? [];
   const branchFailedAttempts = branchPinned?.failedAttempts ?? [];
+  const handoffFailedAttempts = handoffPinned?.failedAttempts ?? [];
   if (!Array.isArray(sizeFailedAttempts)) throw new Error('Pinned size failedAttempts must be an array');
   if (!Array.isArray(branchFailedAttempts)) throw new Error('Pinned branch failedAttempts must be an array');
+  if (!Array.isArray(handoffFailedAttempts)) throw new Error('Pinned handoff failedAttempts must be an array');
   const failureSpecifications = [...(pinned?.preservedFailures || reuse?.preservedFailures || []),
     ...sizeFailedAttempts.map(spec => ({ ...spec, kind: 'size-visual-evidence', requireFailure: true })),
-    ...branchFailedAttempts.map(spec => ({ ...spec, kind: 'branch-visual-evidence', requireFailure: true }))];
+    ...branchFailedAttempts.map(spec => ({ ...spec, kind: 'branch-visual-evidence', requireFailure: true })),
+    ...handoffFailedAttempts.map(spec => ({ ...spec, kind: 'handoff-visual-evidence', requireFailure: true }))];
   for (const spec of failureSpecifications) {
     if (!Number.isSafeInteger(spec.artifactId) || !Number.isSafeInteger(spec.jobId))
       throw new Error('Preserved failure requires exact artifact and job IDs');
@@ -207,6 +218,7 @@ module.exports = async ({ github, context, core }) => {
   };
   if (sizeGap) outcomes.sizeVisual = outcome('size-visual-evidence');
   if (branchGap) outcomes.branchVisual = outcome('branch-visual-evidence');
+  if (handoffGap) outcomes.handoffVisual = outcome('handoff-visual-evidence');
   if (evidenceOnly && Object.values(outcomes).some(value => value !== 'success'))
     throw new Error('Evidence-only collection requires completed successful component jobs');
   const metadata = {
@@ -225,6 +237,11 @@ module.exports = async ({ github, context, core }) => {
       productionArchiveReused: true, component: componentJobs.get('branch-visual-evidence'),
       failedAttempts: preservedFailures.filter(row => row.source.kind === 'branch-visual-evidence')
         .map(row => ({ artifactId: row.id, source: row.source, directory: row.directory })) } : null,
+    handoffGap: handoffGap ? { suite: 'handoff-only', actualFaeTested: false, controlledSizeOnly: false,
+      normalSizeHandoffOnly: true, faeProfileStatus: 'missing-effective-profile-and-unconfirmed-provider-hosting',
+      productionArchiveReused: true, component: componentJobs.get('handoff-visual-evidence'),
+      failedAttempts: preservedFailures.filter(row => row.source.kind === 'handoff-visual-evidence')
+        .map(row => ({ artifactId: row.id, source: row.source, directory: row.directory })) } : null,
     productionSource: componentJobs.get('verified-jar'),
     targetBaselineSource: targetBaseline ? { file: 'ci/target-baseline.json', commit: anchor.run.head_sha } : null,
     preservedFailedStartupArtifact: pinned ? pinned.preservedFailedStartupArtifact || null : null,
@@ -232,7 +249,8 @@ module.exports = async ({ github, context, core }) => {
     sourceJobDetails: [...new Map([...componentJobs.values(), ...preservedFailures.map(row => row.source)]
       .map(origin => [origin.runId + ':' + origin.job.id, origin])).values()],
     selectedArtifacts: selected, supersededArtifacts: superseded,
-    selectionRule: branchGap ? 'Seven exact existing components, including the completed scale result, plus only the normal-size branch/reconnect component; original production archive reused'
+    selectionRule: handoffGap ? 'Eight exact existing components plus only the native seated mob handoff component; original production archive reused, no completed gameplay suite repeated'
+      : branchGap ? 'Seven exact existing components, including the completed scale result, plus only the normal-size branch/reconnect component; original production archive reused'
       : sizeGap ? 'Six exact existing components plus only the controlled-size native component; production archive reused, fixture build wiring differs'
       : pinned?.components ? 'Exact original component artifact/job IDs, retaining each source run and commit'
       : pinned ? 'Exact previously inspected artifact IDs from ci/evidence-source.json'
