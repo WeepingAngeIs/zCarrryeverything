@@ -385,7 +385,7 @@ def size_physical(snapshot: dict, label: str, slot: str | None) -> None:
     if slot is None:
         require(snapshot["edgeCount"] == 0 and snapshot["liveSeatEntities"] == 0
                 and snapshot["actualSeatedRiders"] == 0 and not rider["carried"] and not rider["passenger"]
-                and rider["vehicle"] is None and not rider["shouldRiderSit"] and rider["safeGround"],
+                and rider.get("vehicle") is None and not rider["shouldRiderSit"] and rider["safeGround"],
                 label + ": detach left a seat, ride pose, or unsupported player")
     else:
         require(snapshot["edgeCount"] == 1 and snapshot["liveSeatEntities"] == 1
