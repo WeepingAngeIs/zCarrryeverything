@@ -123,6 +123,51 @@ def origin_for(relative):
                 "commit": historical_commits[original_run], "reused": True}
     return None
 
+
+def known_branch_summary_erratum(path, data, origin):
+    """Derive two summary fields for one immutable report, preserving the raw file.
+
+    The gameplay job recorded its real native clients but omitted the summary
+    assignments. Do not generalize this correction to another report or job.
+    All usual archive, runtime, screenshot and scope gates still apply below.
+    """
+    if not origin or origin["kind"] != BRANCH_KIND or str(origin["runId"]) != "46833424217":
+        return {}
+    erratum = json.loads((ROOT / "ci" / "branch-report-erratum.json").read_text())
+    artifact = component_by_kind.get(BRANCH_KIND, {})
+    if (erratum.get("schema") != 1 or erratum["runId"] != str(origin["runId"])
+            or erratum["commit"] != origin["commit"] or erratum["jobId"] != origin["job"]["id"]
+            or origin["job"]["conclusion"] != "success" or erratum["artifactId"] != artifact.get("id")
+            or "sha256:" + erratum["artifactSHA256"] != artifact.get("digest")
+            or erratum["reportBytes"] != path.stat().st_size or erratum["reportSHA256"] != digest(path)
+            or erratum["recordedSummary"] != {key: data.get(key) for key in ("rendered", "realNeoForgeClients")}
+            or erratum["derivedSummary"] != {"rendered": True, "realNeoForgeClients": 2}
+            or data.get("status") != "passed" or not branch_scope_matches(data)
+            or data.get("suite") != "branch-only" or data.get("profile") != "unyieldingTest"):
+        raise SystemExit("The known branch reporting erratum does not match its exact original evidence")
+    clients = data.get("clients", {})
+    phases = data.get("runtimeProofs", [])
+    if (set(clients) != {"CarryA", "CarryB"} or len(phases) != 1 or phases[0].get("phase") != "initial"
+            or len(data.get("checks", [])) != 8 or not all(row.get("passed") is True for row in data["checks"])):
+        raise SystemExit("The branch erratum lacks its original two-client observations and passing checks")
+    for name, state in clients.items():
+        proof = state.get("runtimeProof", {})
+        if (state.get("username") != name or state.get("renderedWorldFrames", 0) < 10
+                or not all(state.get(key) is True for key in
+                           ("connected", "hasNativePlayer", "hasNativeWorld", "hasNativeConnection"))
+                or proof != phases[0].get("clients", {}).get(name)):
+            raise SystemExit("The branch summary is not corroborated by the original native client: " + name)
+        validate_runtime_proof(proof, data["packagedJar"], "unyieldingTest", "branch erratum " + name,
+                               target=target_baseline)
+    shots = data.get("screenshots", [])
+    if (len(shots) != 4 or [shot.get("connectedPlayers") for shot in shots] != [2, 2, 1, 2]
+            or any(shot.get("originalCapture") is not True
+                   or shot.get("clientAtCapture", {}).get("renderedWorldFrames", 0) < 10 for shot in shots)):
+        raise SystemExit("The branch erratum lacks its four original rendered captures")
+    return {**erratum["derivedSummary"], "recordedSummary": erratum["recordedSummary"],
+            "summarySource": "Corroborated original client observations; see reportingErratum. Raw report unchanged.",
+            "reportingErratum": erratum}
+
 # Selection metadata describes intended inputs. Require separately recorded
 # exact-ID downloads and their extracted contents before treating them as
 # collected evidence; a downloader warning must never become a green batch.
@@ -211,6 +256,7 @@ for path in sorted(OUT.rglob("*")):
             captures[-1]["productionOrigin"] = metadata.get("packagedJar", {}).get("productionOrigin")
     if path.name == "report.json":
         data = json.loads(path.read_text())
+        summary_erratum = known_branch_summary_erratum(path, data, origin_for(relative))
         reports.append({"file": relative, "status": data.get("status"), "source": origin_for(relative),
                         "preservedFailure": artifact_root in preserved_roots,
                         "commit": data.get("commit"), "runId": data.get("runId", data.get("workflowRun", data.get("run_id"))),
@@ -228,7 +274,8 @@ for path in sorted(OUT.rglob("*")):
                         "checks": [{"name": check.get("name"), "passed": check.get("passed")}
                                    for check in data.get("checks", [])],
                         "screenshots": data.get("screenshots", []),
-                        "binary": data.get("binary", data.get("packagedJar"))})
+                        "binary": data.get("binary", data.get("packagedJar")),
+                        **summary_erratum})
     if path.suffix == ".jar" and not path.name.endswith("-sources.jar"):
         binaries.append({"file": relative, "bytes": path.stat().st_size, "sha256": digest(path),
                          "source": origin_for(relative)})
@@ -486,6 +533,7 @@ index = {"commit": commit, "runId": run, "runUrl": base + "/actions/runs/" + run
          "branchGap": branch_gap,
          "jobs": source["jobs"],
          "captures": captures, "reports": reports, "binaries": binaries,
+         "reportingErrata": [report["reportingErratum"] for report in reports if "reportingErratum" in report],
          "runtimeProofFiles": [{"file": file, "profile": proof.get("profile"), "side": proof.get("side"),
                                  "process": proof.get("process"), "valid": proof.get("valid"),
                                  "source": origin_for(file),
@@ -532,6 +580,8 @@ if branch_gap is not None:
     branch_checkpoint = branch_checkpoint.replace(
         "](verification-controlled-size.md)", "](SIZE-VERIFICATION.md)")
     (OUT / "BRANCH-VERIFICATION.md").write_text(branch_checkpoint, encoding="utf-8")
+if index["reportingErrata"]:
+    shutil.copy2(ROOT / "ci" / "branch-report-erratum.json", OUT / "BRANCH-REPORT-ERRATUM.json")
 production_origin = source.get("productionSource") or component_by_kind["verified-jar"]["source"]
 lines = ["# Carry Everything evidence batch", "", f"Packaging commit: `{commit}`", "",
          f"[Evidence packaging run {run}]({index['runUrl']})", "",
@@ -562,6 +612,11 @@ if branch_gap is not None:
     lines += ["", "## Independent normal-size native branch", "",
               "The existing scale result is reused unchanged. The new branch-only report uses ordinary-size real players and vanilla mobs for nested carry, full-tree clearance and a native middle-carrier reconnect.",
               "See [the branch checkpoint](BRANCH-VERIFICATION.md) for the actual outcome and original evidence; no actual Fae pass is claimed."]
+if index["reportingErrata"]:
+    lines += ["", "### Original branch report summary erratum", "",
+              "The original branch report left `rendered=false` and `realNeoForgeClients=0` at their initial values, although its per-client observations, runtime proofs and four original PNGs record two rendering native clients. This made the first collector job fail; the gameplay job itself passed.",
+              "The original report and all captures remain byte-for-byte unchanged. The index explicitly retains `recordedSummary` and derives the two corrected summary fields only after matching the exact report/artifact digests and corroborating those observations. All normal archive, runtime, screenshot and scope checks still run.",
+              "See [the exact erratum](BRANCH-REPORT-ERRATUM.json) for the original collector failure and caption clarification. No gameplay was rerun to repair this reporting error."]
 lines += ["", "## Selected component origins", "",
           "| Component | Original run | Commit | Job | Result | Reused |",
           "| --- | --- | --- | --- | --- | --- |"]

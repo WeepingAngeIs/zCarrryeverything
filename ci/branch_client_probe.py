@@ -117,6 +117,12 @@ def run_branch_suite(rcon, a, b, report):
 
 def run_branch_cases(rcon, a, b, report):
     native.trace("stage", name="native-normal-size-branch")
+    report["clients"] = {client.name: client.state() for client in (a, b)}
+    report["realNeoForgeClients"] = len(report["clients"])
+    report["rendered"] = all(state.get("renderedWorldFrames", 0) >= 10
+                             for state in report["clients"].values())
+    native.require(report["realNeoForgeClients"] == 2 and report["rendered"],
+                   "The branch suite requires two actually rendering native clients")
     rcon.fixture("setup real-client-branch")
     for client in (a, b):
         client.command("command", text="carry allow on")
@@ -223,7 +229,7 @@ def run_branch_cases(rcon, a, b, report):
     final = rcon.fixture()
     physical(final, identities, health, set())
     native.check(report, "remaining-hand-branch-native-drop-without-loss", observed=clients_match(rcon, [a, b], identities))
-    picture(report, rcon, b, "native-branch-reconnected-grounded", "Both native players rejoined and grounded, both original mobs retained, no carry seats remain")
+    picture(report, rcon, b, "native-branch-reconnected-grounded", "Middle player reconnected; both native players grounded, both original mobs retained, no carry seats remain")
     report["branchMonitoring"] = rcon.fixture()["nativeBranch"]
     report["finalServer"] = rcon.fixture()
     report["clients"] = {client.name: client.state() for client in (a, b)}

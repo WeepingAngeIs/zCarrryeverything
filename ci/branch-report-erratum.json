@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "runId": "46833424217",
+  "commit": "22c5ae69aebf4d72d9fc852d179eedcec68ab014",
+  "artifactId": 15581730754,
+  "jobId": 143295875913,
+  "artifactSHA256": "9e823fc5c82b5da84284ba1907760de1eca1f38525a22d96671ab9c4ac8c0f2d",
+  "reportBytes": 1087899,
+  "reportSHA256": "88fe8a664c273a9e0210a5b8f769fee86618fee45de2f1f20f816c6161a42ac8",
+  "recordedSummary": {"rendered": false, "realNeoForgeClients": 0},
+  "derivedSummary": {"rendered": true, "realNeoForgeClients": 2},
+  "reason": "The branch runner omitted assignments to two initialized summary fields. Its original per-client states, in-process JVM proofs, four PNGs and eight passing checks independently record the two actual rendering clients. The original report and PNG bytes remain unchanged; only the derived evidence index carries this explicitly identified correction.",
+  "originalCollectorJob": {"id": 143297086665, "conclusion": "failure"},
+  "originalCollectorErrors": [
+    "A successful rendered job requires a passing rendered report: current/carryeverything-branch-visual-evidence-46833424217/client-evidence/report.json",
+    "Unexpected current protocol profile: unyieldingTest"
+  ],
+  "captionClarification": "In the final screenshot only CarryB reconnected. CarryA stayed connected throughout; both players are grounded at the final checkpoint. The original caption is preserved."
+}
