@@ -3,12 +3,27 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any
 import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+ORIGINAL_SOURCE = {
+    "schema": 1,
+    "repository": "WeepingAngeIs/zCarrryeverything",
+    "runId": 46604172027,
+    "commit": "765ea66cd8592478d16d2516a743ac5fe937e0b8",
+    "artifactId": 15465561786,
+    "archive": {"sha256": "fdd9cab821c2a162859b35e5c767de85a476f4446f66c52c02f8026b0c41c37f", "bytes": 444203},
+    "source": "downloaded-original-actions-artifact",
+}
+ORIGINAL_JAR = {
+    "file": "carryeverything-0.1.0-alpha.2-neoforge-21.1.249.jar",
+    "bytes": 341707,
+    "sha256": "e6b91b080ef8146687951995bf33001518908cb8eb5b2524a8c8c8e3d996d1bf",
+}
 
 
 def baseline() -> dict:
@@ -21,19 +36,50 @@ def require(condition: bool, message: str) -> None:
 
 
 def packaged_jar() -> dict:
+    supplied = os.environ.get("CARRY_PACKAGED_JAR")
+    receipt_name = os.environ.get("CARRY_ORIGINAL_JAR_RECEIPT")
     candidates = [path for path in (ROOT / "build/libs").glob("carryeverything-*.jar")
                   if not path.name.endswith("-sources.jar")]
-    require(len(candidates) == 1, "Expected exactly one packaged player JAR from this build")
+    require(len(candidates) == 1, "Expected exactly one selected production JAR in build/libs")
     jar = candidates[0].resolve()
+    production_origin = None
+    if supplied is not None:
+        require(bool(supplied) and Path(supplied).is_absolute(), "CARRY_PACKAGED_JAR must be an absolute path")
+        require(Path(supplied).is_file() and Path(supplied).resolve() == jar,
+                "The supplied original archive is not the sole selected production JAR")
+        require(jar.parent == (ROOT / "build/libs").resolve(), "The original production JAR must remain in build/libs")
+        require(bool(receipt_name), "Supplied-original mode requires CARRY_ORIGINAL_JAR_RECEIPT")
+        receipt_path = Path(receipt_name)
+        if not receipt_path.is_absolute():
+            receipt_path = ROOT / receipt_path
+        require(receipt_path.is_file(), "The original artifact download receipt is missing")
+        receipt_bytes = receipt_path.read_bytes()
+        receipt = json.loads(receipt_bytes)
+        for field, expected in ORIGINAL_SOURCE.items():
+            require(receipt.get(field) == expected, "Original artifact receipt has the wrong " + field)
+        observed_jar = receipt.get("jar", {})
+        for field, expected in ORIGINAL_JAR.items():
+            require(observed_jar.get(field) == expected, "Original artifact receipt has the wrong JAR " + field)
+        require(observed_jar.get("path") == str(jar), "Original receipt does not identify the selected absolute JAR path")
+        production_origin = {**ORIGINAL_SOURCE, "jar": dict(observed_jar),
+                             "receipt": {"path": str(receipt_path.resolve()), "bytes": len(receipt_bytes),
+                                         "sha256": hashlib.sha256(receipt_bytes).hexdigest()}}
+    else:
+        require(receipt_name is None, "An original-artifact receipt must not silently fall back to a new build")
     with zipfile.ZipFile(jar) as archive:
         require(archive.testzip() is None, "The packaged player JAR has a corrupt ZIP entry")
         require(not any(name.startswith("dev/anya/carryeverything/test/") or "carryeverything_test" in name
                         for name in archive.namelist()), "Test fixtures leaked into the deliverable JAR")
         require("META-INF/neoforge.mods.toml" in archive.namelist() and "carryeverything.mixins.json" in archive.namelist(),
                 "The player JAR is missing its mod or mixin descriptor")
-    return {"file": jar.name, "path": str(jar), "bytes": jar.stat().st_size,
-            "sha256": hashlib.sha256(jar.read_bytes()).hexdigest(), "launchMode": "packaged-jar",
-            "runtimeVerification": "Actual mod-file path, class CodeSources and resource origins are required in every JVM proof"}
+    result = {"file": jar.name, "path": str(jar), "bytes": jar.stat().st_size,
+              "sha256": hashlib.sha256(jar.read_bytes()).hexdigest(), "launchMode": "packaged-jar",
+              "runtimeVerification": "Actual mod-file path, class CodeSources and resource origins are required in every JVM proof"}
+    if production_origin is not None:
+        for field, expected in ORIGINAL_JAR.items():
+            require(result[field] == expected, "Selected original production JAR differs from the delivered artifact: " + field)
+        result["productionOrigin"] = production_origin
+    return result
 
 
 def validate(proof: dict, packaged: dict, profile: str, label: str, target: dict | None = None) -> None:
@@ -75,6 +121,15 @@ def validate(proof: dict, packaged: dict, profile: str, label: str, target: dict
         require(actual.get(field) == packaged[field] and proof.get("expectedJar", {}).get(field) == packaged[field],
                 prefix + "loaded Carry Everything differs from delivered JAR: " + field)
     require(actual["path"] == proof["expectedJar"]["path"], prefix + "loaded and expected archive paths differ")
+    if packaged.get("path") is not None:
+        require(actual["path"] == packaged["path"], prefix + "loaded mod file differs from the launcher's selected archive path")
+    if packaged.get("productionOrigin") is not None:
+        origin = packaged["productionOrigin"]
+        for field, expected in ORIGINAL_SOURCE.items():
+            require(origin.get(field) == expected, prefix + "wrong original production source " + field)
+        for field, expected in ORIGINAL_JAR.items():
+            require(packaged.get(field) == expected, prefix + "wrong original delivered JAR " + field)
+        require(origin.get("jar", {}).get("path") == actual["path"], prefix + "runtime path differs from original artifact receipt")
     production = proof.get("production", {})
     require(production.get("modFileJar") is True and production.get("moduleUri") == actual.get("moduleUri"),
             prefix + "loaded mod-file identity did not resolve to the deliverable")

@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "repository": "WeepingAngeIs/zCarrryeverything",
+  "runId": 46604172027,
+  "commit": "765ea66cd8592478d16d2516a743ac5fe937e0b8",
+  "artifactId": 15465561786,
+  "artifactName": "carryeverything-verified-jar-46604172027",
+  "jobId": 142492611269,
+  "archive": {
+    "sha256": "fdd9cab821c2a162859b35e5c767de85a476f4446f66c52c02f8026b0c41c37f",
+    "bytes": 444203
+  },
+  "jar": {
+    "file": "carryeverything-0.1.0-alpha.2-neoforge-21.1.249.jar",
+    "bytes": 341707,
+    "sha256": "e6b91b080ef8146687951995bf33001518908cb8eb5b2524a8c8c8e3d996d1bf"
+  },
+  "source": "downloaded-original-actions-artifact",
+  "scope": {
+    "suite": "size-only",
+    "actualFaeTested": false,
+    "controlledSizeOnly": true,
+    "faeProfileStatus": "missing-effective-profile-and-unconfirmed-provider-hosting",
+    "carrierScale": 0.67,
+    "passengerScale": 1.0,
+    "scaleImplementation": "minecraft:generic.scale base attribute; no Origins provider loaded"
+  }
+}

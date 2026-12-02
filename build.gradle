@@ -18,9 +18,37 @@ if (project.hasProperty('ftbTest')) {
     }
 }
 
+// A narrow fixture-only run can consume the previously delivered archive.
+// Plain file dependencies carry no task dependency on main classes or jar.
+def useOriginalCarryJar = providers.gradleProperty('carryPackagedJar').isPresent()
+def originalCarryJar = null
+def selectedByLauncher = System.getenv('CARRY_PACKAGED_JAR')
+def originalReceipt = System.getenv('CARRY_ORIGINAL_JAR_RECEIPT')
+if (!useOriginalCarryJar && (selectedByLauncher != null || originalReceipt != null))
+    throw new GradleException('Original-JAR environment requires -PcarryPackagedJar; rebuilding main is forbidden')
+if (useOriginalCarryJar) {
+    def requested = providers.gradleProperty('carryPackagedJar').get()
+    if (requested.isBlank() || !new File(requested).isAbsolute())
+        throw new GradleException('carryPackagedJar must be an absolute original JAR path')
+    originalCarryJar = file(requested).canonicalFile
+    if (originalReceipt == null || originalReceipt.isBlank())
+        throw new GradleException('Original-JAR mode requires CARRY_ORIGINAL_JAR_RECEIPT')
+    if (!originalCarryJar.isFile() || originalCarryJar.parentFile != file('build/libs').canonicalFile
+            || selectedByLauncher == null || file(selectedByLauncher).canonicalFile != originalCarryJar)
+        throw new GradleException('The supplied original JAR must match CARRY_PACKAGED_JAR in build/libs')
+    gradle.taskGraph.whenReady { graph ->
+        def forbiddenNames = ['compileJava', 'processResources', 'classes', 'jar', 'sourcesJar'] as Set
+        def forbidden = graph.allTasks.findAll { task -> task.project == project && forbiddenNames.contains(task.name) }
+        if (!forbidden.isEmpty())
+            throw new GradleException('Original-JAR mode forbids production tasks: ' + forbidden*.path.join(', '))
+        logger.lifecycle('CARRY_ORIGINAL_JAR_TASK_GRAPH ' + graph.allTasks*.path.join(', '))
+    }
+}
+
 sourceSets {
     gametest {
-        compileClasspath += sourceSets.main.output
+        if (useOriginalCarryJar) compileClasspath += files(originalCarryJar)
+        else compileClasspath += sourceSets.main.output
     }
 }
 configurations {
@@ -121,7 +149,8 @@ neoForge {
                     : project.hasProperty('opacTest') ? 'opacTest'
                     : project.hasProperty('ftbTest') ? 'ftbTest' : 'standalone'
                 systemProperty 'carryeverything.baseline', file('ci/target-baseline.json').absolutePath
-                systemProperty 'carryeverything.expectedJar', tasks.named('jar', Jar).get().archiveFile.get().asFile.absolutePath
+                systemProperty 'carryeverything.expectedJar', useOriginalCarryJar ? originalCarryJar.absolutePath
+                    : tasks.named('jar', Jar).get().archiveFile.get().asFile.absolutePath
             }
         }
     }
@@ -132,8 +161,10 @@ dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     // Gameplay launches discover the packaged production mod as a normal JAR.
-    // Main output remains a compile dependency of fixtures, never a runtime mod folder.
-    gametestRuntimeOnly files(tasks.named('jar'))
+    // Supplied-original mode also compiles fixtures against that archive, without
+    // compiling or packaging main. Otherwise the existing build path is retained.
+    if (useOriginalCarryJar) gametestRuntimeOnly files(originalCarryJar)
+    else gametestRuntimeOnly files(tasks.named('jar'))
     if (project.hasProperty('carryonTest') || project.hasProperty('unyieldingTest'))
         gametestRuntimeOnly 'maven.modrinth:joEfVgkn:PV8oLZ1q'
     if (project.hasProperty('opacTest') || project.hasProperty('unyieldingTest'))

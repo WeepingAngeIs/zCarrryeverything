@@ -29,6 +29,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -353,7 +354,10 @@ public final class RealClientProbe {
             ModList.get().getModContainerById(id).ifPresent(mod -> mods.addProperty(id, mod.getModInfo().getVersion().toString()));
         }
         result.add("mods", mods);
+        result.add("loadedModIds", JSON.toJsonTree(ModList.get().getMods().stream()
+                .map(info -> info.getModId()).sorted().toList()));
         if (minecraft.player != null) {
+            addGeometry(result, minecraft.player);
             result.addProperty("uuid", minecraft.player.getStringUUID());
             result.addProperty("x", minecraft.player.getX()); result.addProperty("y", minecraft.player.getY()); result.addProperty("z", minecraft.player.getZ());
             result.addProperty("yaw", minecraft.player.getYRot()); result.addProperty("pitch", minecraft.player.getXRot());
@@ -381,6 +385,7 @@ public final class RealClientProbe {
             result.addProperty("vehicle", vehicle == null ? null : vehicle.getStringUUID());
             result.addProperty("vehicleType", vehicle == null ? null : BuiltInRegistries.ENTITY_TYPE.getKey(vehicle.getType()).toString());
             if (vehicle != null) result.addProperty("vehicleAttachmentY", minecraft.player.getVehicleAttachmentPoint(vehicle).y);
+            result.addProperty("shouldRiderSit", vehicle != null && vehicle.shouldRiderSit());
         }
         if (minecraft.level != null) {
             result.addProperty("dimension", minecraft.level.dimension().location().toString());
@@ -390,6 +395,7 @@ public final class RealClientProbe {
                 entry.addProperty("name", player.getGameProfile().getName());
                 entry.addProperty("uuid", player.getStringUUID());
                 entry.addProperty("x", player.getX()); entry.addProperty("y", player.getY()); entry.addProperty("z", player.getZ());
+                addGeometry(entry, player);
                 players.add(entry);
             });
             result.add("players", players);
@@ -432,6 +438,28 @@ public final class RealClientProbe {
             }
         }
         return result;
+    }
+
+    private static void addGeometry(JsonObject result, net.minecraft.world.entity.player.Player player) {
+        var box = player.getBoundingBox();
+        JsonObject bounds = new JsonObject();
+        bounds.addProperty("minX", box.minX); bounds.addProperty("minY", box.minY); bounds.addProperty("minZ", box.minZ);
+        bounds.addProperty("maxX", box.maxX); bounds.addProperty("maxY", box.maxY); bounds.addProperty("maxZ", box.maxZ);
+        result.add("boundingBox", bounds);
+        result.addProperty("height", player.getBbHeight());
+        result.addProperty("width", player.getBbWidth());
+        result.addProperty("scale", player.getAttributeValue(Attributes.SCALE));
+        result.addProperty("scaleBase", player.getAttribute(Attributes.SCALE).getBaseValue());
+        result.addProperty("blockCollision", player.level().getBlockCollisions(player, box.deflate(0.002)).iterator().hasNext());
+        result.addProperty("noPhysics", player.noPhysics);
+        result.addProperty("inWall", player.isInWall());
+        result.addProperty("inLava", player.isInLava());
+        result.addProperty("onFire", player.isOnFire());
+        result.addProperty("pose", player.getPose().name());
+        result.addProperty("passenger", player.isPassenger());
+        Entity vehicle = player.getVehicle();
+        result.addProperty("vehicleType", vehicle == null ? null : BuiltInRegistries.ENTITY_TYPE.getKey(vehicle.getType()).toString());
+        result.addProperty("shouldRiderSit", vehicle != null && vehicle.shouldRiderSit());
     }
 
     private static void writeState(Minecraft minecraft) throws IOException { writeJson(control.resolve("state.json"), state(minecraft)); }

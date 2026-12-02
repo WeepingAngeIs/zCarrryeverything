@@ -33,6 +33,14 @@ EVIDENCE = BUILD / "client-evidence"
 PASSWORD = "carry-ci-local-only"
 PROFILE = os.environ.get("CARRY_CLIENT_PROFILE", "standalone")
 SUITE = os.environ.get("CARRY_CLIENT_SUITE", "carry")
+SIZE_SCOPE = {
+    "actualFaeTested": False,
+    "controlledSizeOnly": True,
+    "faeProfileStatus": "missing-effective-profile-and-unconfirmed-provider-hosting",
+    "scaleMechanism": "Vanilla minecraft:generic.scale base attribute; no provider mod, data, or reach power",
+    "carrierScale": 0.67,
+    "passengerScale": 1.0,
+}
 
 
 def save(path: Path, data: Any) -> None:
@@ -325,7 +333,12 @@ def capture(report: dict, rcon: Rcon, client: Client, scenario: str, label: str,
                 scope="Actual rendered NeoForge client in the isolated fixture world",
                 serverBeforeCapture=before, serverAfterCapture=after,
                 topology=topology, connectedPlayers=len(after["actors"]))
-    shot["renderCountMeaning"] = "Unique vanilla pigs submitted to the living-entity renderer in the captured frame; occlusion can hide parts of bodies"
+    if SUITE == "size-only":
+        shot.update(SIZE_SCOPE)
+        shot["productionOrigin"] = report["packagedJar"]["productionOrigin"]
+        shot["scope"] = "Original capture of two real NeoForge clients using controlled vanilla base scales, not a Fae provider test"
+    else:
+        shot["renderCountMeaning"] = "Unique vanilla pigs submitted to the living-entity renderer in the captured frame; occlusion can hide parts of bodies"
     sidecar = EVIDENCE / Path(shot["file"]).with_suffix(".metadata.json")
     save(sidecar, shot)
     report["screenshots"].append(shot)
@@ -338,6 +351,263 @@ def snapshot_when(rcon: Rcon, predicate: Callable[[dict], bool], description: st
         snapshot = rcon.fixture()
         return snapshot if predicate(snapshot) else None
     return eventually(observe, description, seconds)
+
+
+def size_physical(snapshot: dict, label: str, slot: str | None) -> None:
+    """Assert observed body geometry and all completed server ticks, not a model offset."""
+    actors = snapshot["actors"]
+    require(set(actors) == {"CarryA", "CarryB"}, label + ": expected the two real players only")
+    for name, scale in (("CarryA", 0.67), ("CarryB", 1.0)):
+        player = actors[name]
+        require(player["realPlayer"] and player["alive"] and not player["removed"], label + ": invalid real player " + name)
+        require(abs(player["scale"] - scale) < 1e-6 and abs(player["scaleBase"] - scale) < 1e-6,
+                label + ": effective/base scale changed for " + name)
+        require(player["pose"] == "STANDING" and not player["shift"] and abs(player["height"] - 1.8 * scale) < 1e-4
+                and abs(player["width"] - 0.6 * scale) < 1e-4, label + ": unexpected actual body dimensions for " + name)
+        bounds = player["boundingBox"]
+        require(abs(bounds["maxX"] - bounds["minX"] - player["width"]) < 1e-4
+                and abs(bounds["maxY"] - bounds["minY"] - player["height"]) < 1e-4,
+                label + ": reported dimensions do not match the actual box for " + name)
+        require(player["health"] == 20 and player["clear"]
+                and not any(player[field] for field in ("blockCollision", "noPhysics", "inWall", "inLava", "onFire")),
+                label + ": unsafe current physical state for " + name)
+    monitor = snapshot["controlledSize"]
+    require(monitor["actualFaeTested"] is False and monitor["controlledSizeOnly"] is True
+            and monitor["faeProfileStatus"] == SIZE_SCOPE["faeProfileStatus"], label + ": wrong provider scope")
+    require(monitor["observedTicks"] > 0 and all(monitor[key] == 0 for key in
+            ("blockCollisionTicks", "hazardTicks", "noPhysicsTicks"))
+            and monitor["carrierMinimumHealth"] == 20 and monitor["passengerMinimumHealth"] == 20,
+            label + ": a completed server tick was unsafe: " + str(monitor))
+    require(not {"neoorigins", "origins_fantasy", "originsfantasy"}.intersection(monitor["loadedModIds"]),
+            label + ": an unauthorized Origins provider was loaded")
+    require(actors["CarryA"]["safeGround"], label + ": the small carrier is not safely supported")
+    rider = actors["CarryB"]
+    if slot is None:
+        require(snapshot["edgeCount"] == 0 and snapshot["liveSeatEntities"] == 0
+                and snapshot["actualSeatedRiders"] == 0 and not rider["carried"] and not rider["passenger"]
+                and rider["vehicle"] is None and not rider["shouldRiderSit"] and rider["safeGround"],
+                label + ": detach left a seat, ride pose, or unsupported player")
+    else:
+        require(snapshot["edgeCount"] == 1 and snapshot["liveSeatEntities"] == 1
+                and snapshot["actualSeatedRiders"] == 1 and snapshot["seatPassengerOccurrences"] == 1
+                and snapshot["duplicateSeatPassengerOccurrences"] == 0 and rider["carried"] and rider["passenger"]
+                and rider["carrier"] == actors["CarryA"]["uuid"] and rider["seat"] == slot
+                and rider["vehicleType"] == "carryeverything:seat" and rider["shouldRiderSit"] == (slot == "HEAD"),
+                label + ": the actual one-rider membership or seat mode is wrong")
+
+
+def size_clients(a: Client, b: Client, snapshot: dict, slot: str | None) -> dict:
+    """Wait for both native entity stores to converge, including the remote player's box."""
+    def observe() -> dict | None:
+        states = {client.name: client.state() for client in (a, b)}
+        for name, state in states.items():
+            if not state.get("connected") or state.get("screen") is not None or state.get("health") != 20 \
+                    or any(state.get("movementKeys", {}).values()):
+                return None
+            if state.get("vehicleType") != ("carryeverything:seat" if name == "CarryB" and slot else None):
+                return None
+            if state.get("shouldRiderSit") != (name == "CarryB" and slot == "HEAD"):
+                return None
+            players = {player["name"]: player for player in state.get("players", [])}
+            if set(players) != {"CarryA", "CarryB"}:
+                return None
+            for actor_name, scale in (("CarryA", 0.67), ("CarryB", 1.0)):
+                player = players[actor_name]
+                expected = snapshot["actors"][actor_name]
+                if player.get("pose") != "STANDING" or abs(player.get("scale", 0) - scale) > 1e-6 \
+                        or abs(player.get("scaleBase", 0) - scale) > 1e-6 \
+                        or abs(player.get("height", 0) - 1.8 * scale) > 1e-4 \
+                        or abs(player.get("width", 0) - 0.6 * scale) > 1e-4 \
+                        or player.get("passenger") != (actor_name == "CarryB" and slot is not None) \
+                        or any(player.get(field, True) for field in ("blockCollision", "noPhysics", "inWall", "inLava", "onFire")) \
+                        or any(abs(player[axis] - expected[axis]) > 0.12 for axis in ("x", "y", "z")):
+                    return None
+        return states
+    return eventually(observe, "Both native clients did not converge to the observed controlled-size boxes and seat state")
+
+
+def size_walk_until(rcon: Rcon, a: Client, slot: str, predicate: Callable[[dict], bool], description: str) -> dict:
+    for _ in range(12):
+        a.command("walk", forward=True, yaw=-90, pitch=0, ticks=8)
+        a.command("wait", ticks=6)
+        snapshot = rcon.fixture()
+        size_physical(snapshot, description, slot)
+        if predicate(snapshot):
+            return snapshot
+    raise AssertionError(description)
+
+
+def size_picture(report: dict, rcon: Rcon, b: Client, label: str, scenario: str) -> None:
+    # The actual passenger remains in the tested world. Only its ordinary camera
+    # and independent look change; no spectator or teleport view substitutes it.
+    b.command("camera", mode="THIRD_PERSON_BACK")
+    b.command("look", yaw=-15, pitch=15)
+    b.command("wait", ticks=8)
+    capture(report, rcon, b, scenario, label, "One 0.67-scale real carrier and one 1.0-scale real player")
+
+
+def run_size_suite(rcon: Rcon, a: Client, b: Client, report: dict) -> None:
+    """Only the newly requested size/clearance gap, using the unchanged original JAR."""
+    require(PROFILE == "unyieldingTest" and report["packagedJar"].get("productionOrigin") is not None,
+            "The size-only suite requires the supplied original JAR and both pinned integrations")
+    report.update(SIZE_SCOPE)
+    report["clients"] = {client.name: client.state() for client in (a, b)}
+    report["realNeoForgeClients"] = 2
+    report["rendered"] = all(state.get("renderedWorldFrames", 0) >= 10 for state in report["clients"].values())
+    require(report["rendered"], "The size-only suite requires two actually rendering native clients")
+    failures = []
+    for name, scenario in (("head", run_size_head), ("hand", run_size_hand)):
+        try:
+            scenario(rcon, a, b, report)
+            report.setdefault("sizeScenarios", []).append({"name": name, "status": "passed"})
+        except Exception as error:
+            failure = {"name": name, "status": "failed", "failure": str(error), "traceback": traceback.format_exc()}
+            # Preserve the failing state before the independently prepared next
+            # case. A real geometry failure must never become a passing report.
+            try:
+                failure["server"] = rcon.fixture()
+                failure["clients"] = {client.name: client.state() for client in (a, b)}
+                capture(report, rcon, b, "Controlled-size " + name + " failure observation",
+                        "controlled-size-" + name + "-failure")
+            except Exception as observation_error:
+                failure["observationError"] = str(observation_error)
+            failures.append(failure)
+            report.setdefault("sizeScenarios", []).append(failure)
+            trace("failure", scenario=name, message=str(error), continuingOnlyIndependentSizeCase=True)
+        save(EVIDENCE / "report.json", report)
+    require(not failures, "Controlled-size scenario failure: " + "; ".join(
+        failure["name"] + ": " + failure["failure"] for failure in failures))
+
+
+def run_size_head(rcon: Rcon, a: Client, b: Client, report: dict) -> None:
+    trace("stage", name="controlled-base-scale-head")
+    rcon.fixture("setup real-client-size-head")
+    for client in (a, b):
+        client.command("command", text="carry allow on")
+    snapshot_when(rcon, lambda s: all(player["allow"] for player in s["actors"].values()),
+                  "Ordinary participation commands were not accepted")
+    a.command("wait", ticks=12)
+    initial = rcon.fixture()
+    size_physical(initial, "controlled-scale setup", None)
+    clients = size_clients(a, b, initial, None)
+    require(all(not {"neoorigins", "origins_fantasy", "originsfantasy"}.intersection(state["loadedModIds"]) for state in clients.values()),
+            "An unauthorized Origins provider was loaded in a native client")
+    check(report, "controlled-base-scales-observed-by-server-and-both-clients", server=initial, clients=clients, **SIZE_SCOPE)
+    size_picture(report, rcon, b, "controlled-size-standing-pair", "Controlled vanilla scales before attachment; no Fae provider")
+
+    a.command("command", text="carry seat head")
+    a.command("select", slot=0)
+    a.command("interact", target=initial["actors"]["CarryB"]["uuid"])
+    snapshot_when(rcon, lambda s: s["edgeCount"] == 1 and s["actors"]["CarryB"]["seat"] == "HEAD",
+                  "Ordinary glove interaction did not create the controlled-size head seat")
+    a.command("wait", ticks=10)
+    mounted = rcon.fixture()
+    size_physical(mounted, "head attachment", "HEAD")
+    check(report, "controlled-size-native-glove-head-seat", server=mounted, clients=size_clients(a, b, mounted, "HEAD"))
+    size_picture(report, rcon, b, "controlled-size-head-seat", "Normal player seated on a 0.67-scale carrier's head")
+
+    passed = size_walk_until(rcon, a, "HEAD", lambda s: min(p["boundingBox"]["minX"] for p in s["actors"].values()) > 6.45,
+                             "The head-seat pair did not traverse the three-high opening through native input")
+    require(passed["actors"]["CarryA"]["x"] < 9, "Head traversal overran the separate two-high test approach")
+    check(report, "head-seat-traverses-three-high-opening", server=passed, clients=size_clients(a, b, passed, "HEAD"),
+          clearance={"width": 1, "height": 3}, movementEntry="ordinary native forward key")
+
+    a.command("select", slot=1)
+    a.command("use_block", x=11, y=65, z=0, face="WEST")
+    opened = snapshot_when(rcon, lambda s: "open=true" in s["controlledSize"]["ordinaryDoor"]["state"],
+                           "The ordinary native door interaction did not open the oak door")
+    a.command("select", slot=0)
+    a.command("walk", forward=True, yaw=-90, pitch=0, ticks=45)
+    a.command("wait", ticks=12)
+    blocked = rcon.fixture()
+    size_physical(blocked, "head two-high clearance stop", "HEAD")
+    carrier, rider = blocked["actors"]["CarryA"], blocked["actors"]["CarryB"]
+    require(carrier["x"] > 9.5 and rider["boundingBox"]["maxX"] <= 11.002
+            and rider["boundingBox"]["maxY"] > 67.25 and carrier["boundingBox"]["maxY"] < 67,
+            "The two-high negative did not stop specifically at the normal passenger's too-tall box")
+    check(report, "head-seat-safely-stops-at-open-two-high-door", doorOpened=opened["controlledSize"]["ordinaryDoor"],
+          server=blocked, clients=size_clients(a, b, blocked, "HEAD"), clearance={"width": 1, "height": 2})
+    size_picture(report, rcon, b, "controlled-size-head-clearance-stop", "Head-seat pair safely stopped before an open two-high doorway")
+
+    a.command("command", text="carry drop")
+    snapshot_when(rcon, lambda s: s["edgeCount"] == 0 and s["actors"]["CarryB"]["safeGround"],
+                  "Ordinary drop did not safely ground the normal-size passenger")
+    b.command("wait", ticks=12)
+    dropped = rcon.fixture()
+    size_physical(dropped, "head drop", None)
+    drop_clients = size_clients(a, b, dropped, None)
+    b.command("walk", forward=True, yaw=0, pitch=0, ticks=16)
+    b.command("wait", ticks=10)
+    free = rcon.fixture()
+    size_physical(free, "free movement after head drop", None)
+    require(free["actors"]["CarryB"]["z"] - dropped["actors"]["CarryB"]["z"] > 0.75,
+            "Dropped passenger could not walk normally after the head-seat clearance stop")
+    check(report, "head-drop-clears-seat-and-restores-native-walking", dropped=dropped, droppedClients=drop_clients,
+          after=free, clients=size_clients(a, b, free, None))
+    report["headScenarioMonitoring"] = free["controlledSize"]
+
+
+def run_size_hand(rcon: Rcon, a: Client, b: Client, report: dict) -> None:
+    trace("stage", name="controlled-base-scale-hand")
+    rcon.fixture("setup real-client-size-hand")
+    for client in (a, b):
+        client.command("command", text="carry allow on")
+    snapshot_when(rcon, lambda s: all(player["allow"] for player in s["actors"].values()),
+                  "Ordinary participation commands were not accepted in the independent hand case")
+    a.command("wait", ticks=12)
+    a.command("command", text="carry seat hand")
+    a.command("select", slot=0)
+    a.command("interact", target=rcon.fixture()["actors"]["CarryB"]["uuid"])
+    snapshot_when(rcon, lambda s: s["edgeCount"] == 1 and s["actors"]["CarryB"]["seat"] == "HAND",
+                  "Ordinary glove interaction did not create the controlled-size hand carry")
+    a.command("wait", ticks=10)
+    hand = rcon.fixture()
+    size_physical(hand, "hand attachment", "HAND")
+    check(report, "controlled-size-native-glove-hand-carry", server=hand, clients=size_clients(a, b, hand, "HAND"))
+    a.command("select", slot=1)
+    a.command("use_block", x=11, y=65, z=0, face="WEST")
+    snapshot_when(rcon, lambda s: "open=true" in s["controlledSize"]["ordinaryDoor"]["state"],
+                  "The hand-carrying native player could not ordinarily open the oak door")
+    a.command("select", slot=0)
+    passed = size_walk_until(rcon, a, "HAND", lambda s: min(p["boundingBox"]["minX"] for p in s["actors"].values()) > 12.05,
+                             "Hand carry did not traverse the ordinary open two-high oak doorway")
+    require(passed["actors"]["CarryB"]["boundingBox"]["maxY"] < 67,
+            "Hand carry appeared to pass without the real passenger box fitting the two-high opening")
+    check(report, "hand-carry-traverses-ordinary-open-oak-door", server=passed, clients=size_clients(a, b, passed, "HAND"),
+          clearance={"width": 1, "height": 2}, interactionEntry="MultiPlayerGameMode.useItemOn", movementEntry="ordinary native forward key")
+    size_picture(report, rcon, b, "controlled-size-hand-door-traversal", "Normal player held through an ordinary open oak doorway by a 0.67-scale carrier")
+
+    a.command("walk", forward=True, yaw=-90, pitch=0, ticks=40)
+    a.command("wait", ticks=12)
+    blocked = rcon.fixture()
+    size_physical(blocked, "hand low-clearance stop", "HAND")
+    carrier, rider = blocked["actors"]["CarryA"], blocked["actors"]["CarryB"]
+    require(carrier["x"] > 14.5 and rider["boundingBox"]["maxX"] <= 17.002
+            and rider["boundingBox"]["maxY"] > 66.5 and carrier["boundingBox"]["maxY"] < 66.5,
+            "The low passage did not safely stop at the normal passenger's too-tall box")
+    check(report, "hand-carry-safely-stops-at-one-and-half-high-clearance", server=blocked,
+          clients=size_clients(a, b, blocked, "HAND"), clearance={"width": 1, "height": 1.5})
+    size_picture(report, rcon, b, "controlled-size-hand-clearance-stop", "Hand-carried normal player safely stopped before a 1.5-high passage")
+
+    b.command("walk", sneak=True, ticks=3)
+    snapshot_when(rcon, lambda s: s["edgeCount"] == 0 and s["actors"]["CarryB"]["safeGround"],
+                  "The actual sneak key did not safely self-dismount the hand-carried player")
+    b.command("wait", ticks=12)
+    dismounted = rcon.fixture()
+    size_physical(dismounted, "native sneak self-dismount", None)
+    dismount_clients = size_clients(a, b, dismounted, None)
+    b.command("walk", forward=True, yaw=0, pitch=0, ticks=16)
+    b.command("wait", ticks=10)
+    free = rcon.fixture()
+    size_physical(free, "free movement after native sneak", None)
+    require(free["actors"]["CarryB"]["z"] - dismounted["actors"]["CarryB"]["z"] > 0.75,
+            "Self-dismounted passenger could not walk normally after the tight clearance")
+    check(report, "native-sneak-clears-hand-carry-and-restores-walking", dismounted=dismounted,
+          dismountedClients=dismount_clients, after=free, clients=size_clients(a, b, free, None))
+    report["handScenarioMonitoring"] = free["controlledSize"]
+    report["clients"] = {client.name: client.state() for client in (a, b)}
+    report["finalServer"] = free
+    save(EVIDENCE / "report.json", report)
 
 
 def run_suite(rcon: Rcon, a: Client, b: Client, report: dict) -> None:
@@ -651,8 +921,12 @@ def main() -> int:
         raise SystemExit("Run this Actions harness under xvfb-run; actual rendering is required.")
     if PROFILE not in {"standalone", "ftbTest", "carryonTest", "opacTest", "unyieldingTest"}:
         raise SystemExit("Unknown optional client profile " + PROFILE)
-    if SUITE not in {"carry", "house"}:
+    if SUITE not in {"carry", "house", "size-only"}:
         raise SystemExit("Unknown rendered client suite " + SUITE)
+    if SUITE == "size-only":
+        require(PROFILE == "unyieldingTest" and bool(os.environ.get("CARRY_PACKAGED_JAR"))
+                and bool(os.environ.get("CARRY_ORIGINAL_JAR_RECEIPT")),
+                "Size-only testing requires the unchanged original archive and combined pinned profile")
     workspace = Path(os.environ.get("GITHUB_WORKSPACE", "")).resolve()
     require(workspace == ROOT, "Client harness must run at its checked-out Actions workspace")
     for directory in (EVIDENCE, RUN, BUILD / "client-probe-a", BUILD / "client-probe-b"):
@@ -671,6 +945,12 @@ def main() -> int:
     if SUITE == "house":
         report["notCovered"].remove("house carrying")
         report["notCovered"].extend(["larger or chunk-scale house capacity", "arbitrary modded block entities", "live mechanics while a house moves"])
+    elif SUITE == "size-only":
+        report.update(SIZE_SCOPE)
+        report["notCovered"] = ["actual Fae/Origins provider or effective server profile", "provider powers or reach changes",
+                                "continuous per-frame client prediction or visual clipping", "Cobblemon Unyielding as a full modpack",
+                                "100 entities or players", "house carrying", "previously completed portal, claim, inventory, death, logout, or restart suites"]
+        report["observationScope"] = "Actual server boxes and health are sampled every completed Post tick; both native clients' actual entity boxes are checked at recorded settled snapshots and original captures. Transient client prediction between samples is not excluded."
     save(EVIDENCE / "report.json", report)
     prepared_world()
     environment = os.environ.copy()
@@ -730,11 +1010,21 @@ def main() -> int:
 
     try:
         trace("stage", name="prepare-native-launch-scripts")
+        supplied = os.environ.get("CARRY_PACKAGED_JAR")
+        before = None
+        archive_arguments = ["jar"]
+        if supplied is not None:
+            before = record_packaged_jar()
+            report["packagedJarBeforeFixtureCompilation"] = before
+            shutil.copy2(Path(os.environ["CARRY_ORIGINAL_JAR_RECEIPT"]), EVIDENCE / "original-jar-receipt.json")
+            archive_arguments = ["-PcarryPackagedJar=" + before["path"]]
         with (EVIDENCE / "prepare.log").open("w", encoding="utf-8") as output:
             subprocess.run([str(ROOT / "gradlew"), "--no-daemon", *profile_arguments,
-                            "jar", "createClientProbeServerLaunchScript", "createClientProbeALaunchScript", "createClientProbeBLaunchScript"],
+                            *archive_arguments, "createClientProbeServerLaunchScript", "createClientProbeALaunchScript", "createClientProbeBLaunchScript"],
                            cwd=ROOT, env=environment, stdout=output, stderr=subprocess.STDOUT, timeout=720, check=True)
         report["packagedJar"] = record_packaged_jar()
+        if before is not None:
+            require(report["packagedJar"] == before, "Fixture compilation changed the selected original production archive or its receipt")
         environment["CARRY_EXPECTED_JAR_SHA256"] = report["packagedJar"]["sha256"]
         report["launchFiles"] = runtime_proof.preserve_launch_files(EVIDENCE / "launch", ["ClientProbeServer", "ClientProbeA", "ClientProbeB"])
         save(EVIDENCE / "report.json", report)
@@ -749,6 +1039,8 @@ def main() -> int:
         if SUITE == "house":
             from house_client_probe import run_house_suite
             run_house_suite(rcon, clients[0], clients[1], report, restart_session)
+        elif SUITE == "size-only":
+            run_size_suite(rcon, clients[0], clients[1], report)
         else:
             run_suite(rcon, clients[0], clients[1], report)
             reused_run = os.environ.get("CARRY_REUSE_100_RUN")

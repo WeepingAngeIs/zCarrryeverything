@@ -101,6 +101,9 @@ public final class NetworkFixture {
     private static boolean denySecondTravel;
     private static int memberNetherTravelAttempts;
     private static int travelDenials, entityDenials, pickupDenials, breakDenials, placeDenials;
+    private static int sizeObservedTicks, sizeSeatedTicks, sizeCollisionTicks, sizeHazardTicks, sizeNoPhysicsTicks;
+    private static float sizeCarrierMinimumHealth, sizePassengerMinimumHealth;
+    private static JsonObject sizeFirstUnsafe;
     private static final Map<MinecraftServer, ServerPhaseTiming> SERVER_PHASE_TIMINGS = new WeakHashMap<>();
 
     private static final class ServerPhaseTiming {
@@ -128,6 +131,37 @@ public final class NetworkFixture {
         timing.observedTicks++;
         timing.lastCompletedTick = timing.startedTick;
         timing.startedNanos = 0;
+    }
+
+    /** Independent post-tick physical observations for the narrowly scoped size scenario. */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void observeControlledSize(ServerTickEvent.Post event) {
+        if (!stage.startsWith("real-client-size-")) return;
+        ServerPlayer carrier = event.getServer().getPlayerList().getPlayerByName("CarryA");
+        ServerPlayer passenger = event.getServer().getPlayerList().getPlayerByName("CarryB");
+        if (carrier == null || passenger == null) return;
+        sizeObservedTicks++;
+        if (passenger.isPassenger()) sizeSeatedTicks++;
+        sizeCarrierMinimumHealth = Math.min(sizeCarrierMinimumHealth, carrier.getHealth());
+        sizePassengerMinimumHealth = Math.min(sizePassengerMinimumHealth, passenger.getHealth());
+        boolean collision = false, hazard = false, noPhysics = false;
+        for (ServerPlayer player : List.of(carrier, passenger)) {
+            collision |= player.serverLevel().getBlockCollisions(player, player.getBoundingBox().deflate(0.002)).iterator().hasNext();
+            hazard |= player.isInWall() || player.isInLava() || player.isOnFire();
+            noPhysics |= player.noPhysics;
+        }
+        if (collision) sizeCollisionTicks++;
+        if (hazard) sizeHazardTicks++;
+        if (noPhysics) sizeNoPhysicsTicks++;
+        if ((collision || hazard || noPhysics) && sizeFirstUnsafe == null) {
+            sizeFirstUnsafe = new JsonObject();
+            sizeFirstUnsafe.addProperty("tick", event.getServer().getTickCount());
+            sizeFirstUnsafe.addProperty("blockCollision", collision);
+            sizeFirstUnsafe.addProperty("hazard", hazard);
+            sizeFirstUnsafe.addProperty("noPhysics", noPhysics);
+            sizeFirstUnsafe.add("carrier", entityState(carrier, CarryManager.get(event.getServer())));
+            sizeFirstUnsafe.add("passenger", entityState(passenger, CarryManager.get(event.getServer())));
+        }
     }
 
     @SubscribeEvent
@@ -292,17 +326,20 @@ public final class NetworkFixture {
         level.setDayTime(6000);
         level.setDefaultSpawnPos(new BlockPos(0, 65, 0), 0);
         boolean blockStage = requested.startsWith("block-") || requested.startsWith("opac-") || requested.equals("ftb-outside") || requested.equals("crouch-clearance");
+        boolean sizeStage = requested.startsWith("real-client-size-");
         for (int i = 0; i < NAMES.length; i++) {
             if (requested.startsWith("real-client") && i >= 2) continue;
             ServerPlayer player = actor(server, NAMES[i]);
             player.setGameMode(GameType.SURVIVAL);
             player.setShiftKeyDown(false);
-            player.getAttribute(Attributes.SCALE).setBaseValue(
+            if (!sizeStage) player.getAttribute(Attributes.SCALE).setBaseValue(
                     requested.equals("tree") && (i == 0 || i == 3) ? 0.5 : requested.equals("tree") && i == 1 ? 1.25 : 1.0);
             double x = i == 0 ? 0.5 : blockStage ? 6.5 + i * 2 : i == 3 ? -0.8 : 0.5 + i * 1.3;
+            if (requested.equals("real-client-size-hand")) x += 8;
             if (requested.equals("chunk-boundary")) x += 14;
             player.teleportTo(level, x, 65, 0.5, Set.of(), 0, 0);
             player.setDeltaMovement(Vec3.ZERO);
+            if (sizeStage) player.fallDistance = 0;
             player.setHealth(player.getMaxHealth());
             player.getFoodData().setFoodLevel(20);
             player.getFoodData().setSaturation(5);
@@ -322,6 +359,31 @@ public final class NetworkFixture {
         }
         switch (requested) {
             case "tree", "logout", "death", "reset", "real-client", "chunk-boundary" -> { }
+            case "real-client-size-head", "real-client-size-hand" -> {
+                prepareControlledSize(actor(server, "CarryA"), actor(server, "CarryB"));
+                // One-block-wide openings, all on the same real floor. The
+                // head seat has a three-high passage and a two-high negative;
+                // hand carry uses the ordinary door and a 1.5-high negative.
+                for (int y = 65; y <= 70; y++) for (int z = -3; z <= 3; z++) {
+                    if (z != 0 || y >= 68) level.setBlock(new BlockPos(5, y, z), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+                    if (z != 0 || y >= 67) level.setBlock(new BlockPos(11, y, z), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+                }
+                var door = Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.FACING, Direction.EAST)
+                        .setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER).setValue(DoorBlock.OPEN, false);
+                level.setBlock(new BlockPos(11, 65, 0), door, 3);
+                level.setBlock(new BlockPos(11, 66, 0), door.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER), 3);
+                var lowRoof = Blocks.SMOOTH_STONE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.TOP);
+                for (int x = 17; x <= 20; x++) {
+                    level.setBlock(new BlockPos(x, 66, 0), lowRoof, 3);
+                    for (int y = 65; y <= 69; y++) for (int z = -2; z <= 2; z++) {
+                        if (z != 0) level.setBlock(new BlockPos(x, y, z), Blocks.POLISHED_ANDESITE.defaultBlockState(), 3);
+                    }
+                }
+                sizeObservedTicks = sizeSeatedTicks = sizeCollisionTicks = sizeHazardTicks = sizeNoPhysicsTicks = 0;
+                sizeCarrierMinimumHealth = actor(server, "CarryA").getHealth();
+                sizePassengerMinimumHealth = actor(server, "CarryB").getHealth();
+                sizeFirstUnsafe = null;
+            }
             case "entity", "entity-denied" -> {
                 Pig pig = EntityType.PIG.create(level);
                 if (pig == null) throw new IllegalStateException("Could not create vanilla pig");
@@ -505,6 +567,12 @@ public final class NetworkFixture {
         clearArena(level, -16, 31, -8, 8);
     }
 
+    /** This is an owned fixture using base attributes, never an Origins/Fae provider. */
+    private static void prepareControlledSize(ServerPlayer carrier, ServerPlayer passenger) {
+        carrier.getAttribute(Attributes.SCALE).setBaseValue(0.67);
+        passenger.getAttribute(Attributes.SCALE).setBaseValue(1.0);
+    }
+
     private static void clearArena(ServerLevel level, int minX, int maxX, int minZ, int maxZ) {
         for (int x = minX; x <= maxX; x++) for (int z = minZ; z <= maxZ; z++) {
             level.setBlock(new BlockPos(x, 64, z), Blocks.SMOOTH_STONE.defaultBlockState(), 2);
@@ -562,11 +630,25 @@ public final class NetworkFixture {
         result.addProperty("shift", entity.isShiftKeyDown());
         result.addProperty("height", entity.getBbHeight());
         result.addProperty("width", entity.getBbWidth());
+        var box = entity.getBoundingBox();
+        result.add("boundingBox", JSON.toJsonTree(Map.of("minX", box.minX, "minY", box.minY, "minZ", box.minZ,
+                "maxX", box.maxX, "maxY", box.maxY, "maxZ", box.maxZ)));
+        result.addProperty("blockCollision", entity.level().getBlockCollisions(entity, box.deflate(0.002)).iterator().hasNext());
+        result.addProperty("onGround", entity.onGround());
+        result.addProperty("fallDistance", entity.fallDistance);
+        result.addProperty("noPhysics", entity.noPhysics);
+        result.addProperty("inWall", entity.isInWall());
+        result.addProperty("inLava", entity.isInLava());
+        result.addProperty("onFire", entity.isOnFire());
         Vec3 vehicleAttachment = entity.getAttachments().get(EntityAttachment.VEHICLE, 0, entity.getYRot());
         result.add("vehicleAttachment", JSON.toJsonTree(Map.of("x", vehicleAttachment.x, "y", vehicleAttachment.y, "z", vehicleAttachment.z)));
         result.addProperty("alive", entity.isAlive());
         result.addProperty("removed", entity.isRemoved());
         result.addProperty("passenger", entity.isPassenger());
+        Entity vehicle = entity.getVehicle();
+        result.addProperty("vehicle", vehicle == null ? null : vehicle.getStringUUID());
+        result.addProperty("vehicleType", vehicle == null ? null : BuiltInRegistries.ENTITY_TYPE.getKey(vehicle.getType()).toString());
+        result.addProperty("shouldRiderSit", vehicle != null && vehicle.shouldRiderSit());
         result.addProperty("portalProcess", entity.portalProcess != null);
         result.addProperty("portalCooldown", entity.isOnPortalCooldown());
         result.addProperty("feetBlock", BuiltInRegistries.BLOCK.getKey(entity.level().getBlockState(entity.blockPosition()).getBlock()).toString());
@@ -596,6 +678,7 @@ public final class NetworkFixture {
             JsonObject item = entityState(player, manager);
             item.addProperty("realPlayer", !(player instanceof FakePlayer));
             item.addProperty("scale", player.getAttributeValue(Attributes.SCALE));
+            item.addProperty("scaleBase", player.getAttribute(Attributes.SCALE).getBaseValue());
             item.addProperty("food", player.getFoodData().getFoodLevel());
             item.addProperty("selected", player.getInventory().selected);
             item.addProperty("allow", player.getPersistentData().getBoolean(CarryManager.ALLOW_KEY));
@@ -615,6 +698,30 @@ public final class NetworkFixture {
             actors.add(name, item);
         }
         result.add("actors", actors);
+        if (stage.startsWith("real-client-size-")) {
+            JsonObject size = new JsonObject();
+            size.addProperty("actualFaeTested", false);
+            size.addProperty("controlledSizeOnly", true);
+            size.addProperty("faeProfileStatus", "missing-effective-profile-and-unconfirmed-provider-hosting");
+            size.addProperty("mechanism", "Vanilla minecraft:generic.scale base attribute, no provider mod or data");
+            size.add("loadedModIds", JSON.toJsonTree(ModList.get().getMods().stream()
+                    .map(info -> info.getModId()).sorted().toList()));
+            size.addProperty("carrierBaseScale", 0.67);
+            size.addProperty("passengerBaseScale", 1.0);
+            size.addProperty("observedTicks", sizeObservedTicks);
+            size.addProperty("seatedTicks", sizeSeatedTicks);
+            size.addProperty("blockCollisionTicks", sizeCollisionTicks);
+            size.addProperty("hazardTicks", sizeHazardTicks);
+            size.addProperty("noPhysicsTicks", sizeNoPhysicsTicks);
+            size.addProperty("carrierMinimumHealth", sizeCarrierMinimumHealth);
+            size.addProperty("passengerMinimumHealth", sizePassengerMinimumHealth);
+            if (sizeFirstUnsafe != null) size.add("firstUnsafe", sizeFirstUnsafe.deepCopy());
+            size.add("tallOpening", JSON.toJsonTree(Map.of("x", 5, "floorY", 65, "width", 1, "height", 3)));
+            size.add("ordinaryOpening", JSON.toJsonTree(Map.of("x", 11, "floorY", 65, "width", 1, "height", 2)));
+            size.add("lowOpening", JSON.toJsonTree(Map.of("x", 17, "floorY", 65, "width", 1, "height", 1.5)));
+            size.add("ordinaryDoor", blockState(server.overworld(), new BlockPos(11, 65, 0)));
+            result.add("controlledSize", size);
+        }
         JsonObject fixtures = new JsonObject();
         for (var entry : FIXTURES.entrySet()) {
             Entity entity = find(server, entry.getValue());

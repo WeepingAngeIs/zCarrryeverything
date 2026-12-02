@@ -5,16 +5,20 @@ module.exports = async ({ github, context, core }) => {
   const cp = require('child_process');
   const evidenceOnly = process.env.CARRY_EVIDENCE_ONLY === 'true';
   const opacRecheck = process.env.CARRY_OPAC_RECHECK === 'true';
-  if (evidenceOnly && opacRecheck) throw new Error('Evidence-only and OPAC-recheck modes are separate');
-  const pinned = evidenceOnly ? JSON.parse(fs.readFileSync('ci/evidence-source.json', 'utf8')) : null;
+  const sizeGap = process.env.CARRY_SIZE_GAP === 'true';
+  if (opacRecheck && (evidenceOnly || sizeGap)) throw new Error('OPAC-recheck mode is separate from evidence-only and size-gap modes');
+  const pinned = evidenceOnly || sizeGap ? JSON.parse(fs.readFileSync('ci/evidence-source.json', 'utf8')) : null;
   const reuse = opacRecheck ? JSON.parse(fs.readFileSync('ci/reuse-verification.json', 'utf8')) : null;
-  const runId = pinned ? pinned.runId : context.runId;
+  const sizeSource = sizeGap ? JSON.parse(fs.readFileSync('ci/size-gap-source.json', 'utf8')) : null;
+  const sizePinned = sizeGap && evidenceOnly ? JSON.parse(fs.readFileSync('ci/size-gap-evidence.json', 'utf8')) : null;
+  const runId = sizeGap ? (sizePinned ? sizePinned.runId : context.runId) : pinned ? pinned.runId : context.runId;
   const repo = context.repo;
   const legacyRuns = new Set(['46515225082', '46520685887', '46532127374', '46536118185']);
   const kindJobs = {
     evidence: 'verify', 'verified-jar': 'verify', 'visual-evidence': 'rendered_clients',
     'house-visual-evidence': 'rendered_houses', carryonTest: 'compatibility (carryonTest)',
-    opacTest: 'compatibility (opacTest)', ftbTest: 'compatibility (ftbTest)'
+    opacTest: 'compatibility (opacTest)', ftbTest: 'compatibility (ftbTest)',
+    'size-visual-evidence': 'rendered_size'
   };
   const cache = new Map();
   async function sourceRun(id) {
@@ -30,12 +34,14 @@ module.exports = async ({ github, context, core }) => {
     return cache.get(key);
   }
   const anchor = await sourceRun(runId);
-  if (pinned && anchor.run.head_sha !== pinned.commit) throw new Error('Pinned verification commit mismatch');
+  const anchorPin = sizeGap ? sizePinned : pinned;
+  if (anchorPin && anchor.run.head_sha !== anchorPin.commit) throw new Error('Pinned verification commit mismatch');
+  const protectedInputs = ['src/main', 'build.gradle.kts', 'gradle.properties',
+    'settings.gradle', 'settings.gradle.kts', 'gradle', 'gradlew', 'gradlew.bat',
+    'ci/target-baseline.json', 'ci/setup_java.py'];
+  if (!sizeGap) protectedInputs.push('build.gradle');
   function unchangedInputs(commit) {
-    cp.execFileSync('git', ['diff', '--exit-code', commit, 'HEAD', '--',
-      'src/main', 'build.gradle', 'build.gradle.kts', 'gradle.properties',
-      'settings.gradle', 'settings.gradle.kts', 'gradle', 'gradlew', 'gradlew.bat',
-      'ci/target-baseline.json', 'ci/setup_java.py'], { stdio: 'pipe' });
+    cp.execFileSync('git', ['diff', '--exit-code', commit, 'HEAD', '--', ...protectedInputs], { stdio: 'pipe' });
   }
   function baselineAt(commit, id) {
     try {
@@ -50,8 +56,25 @@ module.exports = async ({ github, context, core }) => {
   if (pinned) unchangedInputs(pinned.commit);
   const compatibilityProfiles = targetBaseline ? ['carryonTest', 'opacTest'] : ['carryonTest', 'ftbTest', 'opacTest'];
   const requiredKinds = ['evidence', 'verified-jar', 'visual-evidence', 'house-visual-evidence', ...compatibilityProfiles];
+  if (sizeGap) requiredKinds.push('size-visual-evidence');
   let specifications;
-  if (pinned && Array.isArray(pinned.components)) {
+  if (sizeGap) {
+    if (!targetBaseline || !Array.isArray(pinned.components))
+      throw new Error('Size-only collection requires the matched target and exact existing component pins');
+    const expectedScope = {
+      suite: 'size-only', actualFaeTested: false, controlledSizeOnly: true,
+      faeProfileStatus: 'missing-effective-profile-and-unconfirmed-provider-hosting',
+      carrierScale: 0.67, passengerScale: 1.0,
+      scaleImplementation: 'minecraft:generic.scale base attribute; no Origins provider loaded'
+    };
+    if (sizeSource.schema !== 1 || sizeSource.source !== 'downloaded-original-actions-artifact'
+        || Object.entries(expectedScope).some(([key, value]) => sizeSource.scope?.[key] !== value))
+      throw new Error('Size-only source manifest must retain the controlled-size and missing-Fae boundary');
+    unchangedInputs(sizeSource.commit);
+    specifications = pinned.components.map(spec => ({ ...spec, requireSuccess: true }));
+    specifications.push(sizePinned ? { ...sizePinned, kind: 'size-visual-evidence', requireSuccess: true }
+      : { kind: 'size-visual-evidence', runId, commit: anchor.run.head_sha });
+  } else if (pinned && Array.isArray(pinned.components)) {
     specifications = pinned.components;
   } else if (reuse) {
     const previous = await sourceRun(reuse.runId);
@@ -75,7 +98,8 @@ module.exports = async ({ github, context, core }) => {
       || new Set(specifications.map(spec => spec.kind)).size !== requiredKinds.length
       || specifications.some(spec => !requiredKinds.includes(spec.kind)))
     throw new Error('The component manifest must contain exactly one of every required kind');
-  if (pinned?.components && specifications.some(spec => !Number.isSafeInteger(spec.artifactId) || !Number.isSafeInteger(spec.jobId)))
+  if (pinned?.components && specifications.filter(spec => evidenceOnly || !sizeGap || spec.kind !== 'size-visual-evidence')
+      .some(spec => !Number.isSafeInteger(spec.artifactId) || !Number.isSafeInteger(spec.jobId)))
     throw new Error('Pinned components require exact artifact and job IDs');
   if (reuse && specifications.filter(spec => spec.kind !== 'opacTest')
       .some(spec => !Number.isSafeInteger(spec.artifactId) || !Number.isSafeInteger(spec.jobId)))
@@ -99,7 +123,7 @@ module.exports = async ({ github, context, core }) => {
     const job = spec.jobId === undefined ? original.jobs.find(item => item.name === kindJobs[spec.kind])
       : original.jobs.find(item => item.id === spec.jobId);
     if (!job || job.name !== kindJobs[spec.kind]) throw new Error('Missing exact component job: ' + spec.kind);
-    if ((pinned || spec.requireSuccess) && !preserveFailure && job.conclusion !== 'success')
+    if ((evidenceOnly || spec.requireSuccess) && !preserveFailure && job.conclusion !== 'success')
       throw new Error('Reused component job was not successful: ' + spec.kind);
     if (preserveFailure && (job.status !== 'completed' || job.conclusion === 'success'))
       throw new Error('Preserved failed attempt does not identify a completed non-success job');
@@ -114,7 +138,7 @@ module.exports = async ({ github, context, core }) => {
       .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id);
     const chosen = spec.artifactId === undefined ? matches[0] : matches.find(item => item.id === spec.artifactId);
     if (!chosen) {
-      if (spec.artifactId !== undefined || pinned || preserveFailure || job.conclusion === 'success')
+      if (spec.artifactId !== undefined || evidenceOnly || preserveFailure || job.conclusion === 'success')
         throw new Error('Missing required original artifact: ' + name);
       return null;
     }
@@ -146,6 +170,16 @@ module.exports = async ({ github, context, core }) => {
       || !Number.isSafeInteger(expectedProductionJar.bytes) || expectedProductionJar.bytes <= 0
       || !/^[0-9a-f]{64}$/.test(expectedProductionJar.sha256)))
     throw new Error('Component reuse requires the inspected production JAR identity');
+  if (sizeGap) {
+    const original = selected.find(row => row.source.kind === 'verified-jar');
+    if (!original || original.id !== sizeSource.artifactId || original.name !== sizeSource.artifactName
+        || original.source.job.id !== sizeSource.jobId || String(sizeSource.runId) !== original.source.runId
+        || sizeSource.commit !== original.source.commit
+        || original.digest !== 'sha256:' + sizeSource.archive?.sha256
+        || original.size_in_bytes !== sizeSource.archive?.bytes
+        || ['file', 'bytes', 'sha256'].some(field => sizeSource.jar?.[field] !== expectedProductionJar[field]))
+      throw new Error('Size-only input must be the exact original delivered archive and verified source artifact');
+  }
   const outcome = kind => componentJobs.get(kind)?.job.conclusion || 'unknown';
   const compatibilityResults = Object.fromEntries(compatibilityProfiles.map(profile => [profile, outcome(profile)]));
   const compatibility = Object.values(compatibilityResults);
@@ -154,13 +188,18 @@ module.exports = async ({ github, context, core }) => {
     compatibility: compatibility.every(value => value === 'success') ? 'success'
       : compatibility.includes('failure') ? 'failure' : 'incomplete'
   };
-  if (pinned && Object.values(outcomes).some(value => value !== 'success'))
+  if (sizeGap) outcomes.sizeVisual = outcome('size-visual-evidence');
+  if (evidenceOnly && Object.values(outcomes).some(value => value !== 'success'))
     throw new Error('Evidence-only collection requires completed successful component jobs');
   const metadata = {
     sourceRunId: String(runId), sourceCommit: anchor.run.head_sha, sourceRunAttempt: anchor.run.run_attempt,
     sourceRunConclusion: anchor.run.conclusion, packagingOnly: evidenceOnly, targetedRecheck: opacRecheck,
     jobs: outcomes, compatibilityProfiles: compatibilityResults, targetBaseline,
     runtimeProofRequired: targetBaseline !== null, expectedProductionJar,
+    sizeGap: sizeGap ? { ...sizeSource.scope, originalArtifact: sizeSource,
+      productionArchiveReused: true, fixtureBuildInputsDiffer: true,
+      permittedFixtureBuildInputChanges: ['build.gradle'], protectedInputs,
+      component: componentJobs.get('size-visual-evidence') } : null,
     productionSource: componentJobs.get('verified-jar'),
     targetBaselineSource: targetBaseline ? { file: 'ci/target-baseline.json', commit: anchor.run.head_sha } : null,
     preservedFailedStartupArtifact: pinned ? pinned.preservedFailedStartupArtifact || null : null,
@@ -168,7 +207,8 @@ module.exports = async ({ github, context, core }) => {
     sourceJobDetails: [...new Map([...componentJobs.values(), ...preservedFailures.map(row => row.source)]
       .map(origin => [origin.runId + ':' + origin.job.id, origin])).values()],
     selectedArtifacts: selected, supersededArtifacts: superseded,
-    selectionRule: pinned?.components ? 'Exact original component artifact/job IDs, retaining each source run and commit'
+    selectionRule: sizeGap ? 'Six exact existing components plus only the controlled-size native component; production archive reused, fixture build wiring differs'
+      : pinned?.components ? 'Exact original component artifact/job IDs, retaining each source run and commit'
       : pinned ? 'Exact previously inspected artifact IDs from ci/evidence-source.json'
         : opacRecheck ? 'Exact successful original components plus the current OPAC recheck; original failure preserved separately'
           : 'Newest creation time for each allowed component artifact; consolidated batches excluded'

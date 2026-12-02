@@ -6,7 +6,7 @@ import os
 import re
 import shutil
 from pathlib import Path
-from runtime_proof import validate as validate_runtime_proof
+from runtime_proof import ORIGINAL_JAR, ORIGINAL_SOURCE, validate as validate_runtime_proof
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build" / "evidence-batch"
@@ -23,6 +23,17 @@ evidence_run = str(source["sourceRunId"])
 evidence_commit = source["sourceCommit"]
 target_baseline = source.get("targetBaseline")
 runtime_required = source.get("runtimeProofRequired") is True
+size_gap = source.get("sizeGap")
+SIZE_KIND = "size-visual-evidence"
+SIZE_FLAGS = {"actualFaeTested": False, "controlledSizeOnly": True,
+              "faeProfileStatus": "missing-effective-profile-and-unconfirmed-provider-hosting"}
+
+
+def size_scope_matches(value):
+    return (value.get("actualFaeTested") is False and value.get("controlledSizeOnly") is True
+            and value.get("faeProfileStatus") == SIZE_FLAGS["faeProfileStatus"])
+
+
 base = "https://github.com/WeepingAngeIs/zCarrryeverything"
 historical_commits = {"46515225082": "3a67b17190b324220e69228cb886ce3ebd4a344f",
                       "46520685887": "c198105585733f0efb25409ff2a177a769e146c8",
@@ -35,6 +46,16 @@ runtime_files = {}
 errors = []
 if runtime_required and not isinstance(target_baseline, dict):
     errors.append("The current runtime proof gate is missing its tested target baseline.")
+if size_gap is not None:
+    if (not isinstance(size_gap, dict) or size_gap.get("suite") != "size-only"
+            or not size_scope_matches(size_gap)
+            or size_gap.get("productionArchiveReused") is not True
+            or size_gap.get("fixtureBuildInputsDiffer") is not True):
+        raise SystemExit("The controlled-size evidence is missing its original-archive or missing-Fae scope")
+    original = size_gap.get("originalArtifact", {})
+    if (any(original.get(key) != value for key, value in ORIGINAL_SOURCE.items())
+            or original.get("jar") != ORIGINAL_JAR):
+        raise SystemExit("The controlled-size source does not identify the original delivered artifact")
 
 # The repair/packaging run is not the source of every component. Keep the
 # original job identity beside each artifact instead of relabeling its contents.
@@ -160,6 +181,11 @@ for path in sorted(OUT.rglob("*")):
                          "source": origin,
                          "runUrl": base + "/actions/runs/" + source_run,
                          "scope": "Original in-game capture; see the corresponding visual report for its scenario and result."})
+        if origin["kind"] == SIZE_KIND:
+            if size_gap is None or not size_scope_matches(metadata):
+                raise SystemExit("Controlled-size PNG metadata must retain the missing-Fae scope: " + relative)
+            captures[-1].update(SIZE_FLAGS)
+            captures[-1]["productionOrigin"] = metadata.get("packagedJar", {}).get("productionOrigin")
     if path.name == "report.json":
         data = json.loads(path.read_text())
         reports.append({"file": relative, "status": data.get("status"), "source": origin_for(relative),
@@ -167,20 +193,23 @@ for path in sorted(OUT.rglob("*")):
                         "rendered": bool(data.get("rendered", False)),
                         "realNeoForgeClients": data.get("realNeoForgeClients", 0),
                         "profile": data.get("profile"), "suite": data.get("suite"),
+                        **{key: data.get(key) for key in SIZE_FLAGS},
                         "launchMode": data.get("launchMode"),
                         "targetBaseline": data.get("targetBaseline"),
                         "runtimeProofs": data.get("runtimeProofs", []),
                         "lifecycle": data.get("lifecycle", {}),
                         "tests": [{"name": test.get("name"), "status": test.get("status")}
                                   for test in data.get("tests", [])],
+                        "checks": [{"name": check.get("name"), "passed": check.get("passed")}
+                                   for check in data.get("checks", [])],
                         "screenshots": data.get("screenshots", []),
                         "binary": data.get("binary", data.get("packagedJar"))})
     if path.suffix == ".jar" and not path.name.endswith("-sources.jar"):
         binaries.append({"file": relative, "bytes": path.stat().st_size, "sha256": digest(path),
                          "source": origin_for(relative)})
 
-for job, artifact_kind in (("visual", "visual-evidence"), ("houseVisual", "house-visual-evidence")):
-    if source["jobs"][job] != "success":
+for job, artifact_kind in (("visual", "visual-evidence"), ("houseVisual", "house-visual-evidence"), ("sizeVisual", SIZE_KIND)):
+    if source["jobs"].get(job) != "success":
         continue
     expected = component_path(artifact_kind, "client-evidence/report.json")
     matching = [report for report in reports if report["file"] == expected]
@@ -220,6 +249,11 @@ for capture in captures:
                 capture["binary"] = shot.get("packagedJar", report["binary"])
                 capture["launchMode"] = report.get("launchMode") or (report["binary"] or {}).get("launchMode")
                 capture["targetBaseline"] = report.get("targetBaseline")
+                if capture["source"]["kind"] == SIZE_KIND:
+                    if capture.get("productionOrigin") != (report["binary"] or {}).get("productionOrigin"):
+                        errors.append("Controlled-size PNG has a different original archive receipt: " + capture["file"])
+    if capture["source"]["kind"] == SIZE_KIND and "visualReport" not in capture:
+        errors.append("Controlled-size PNG is not present in its original visual report: " + capture["file"])
 current_binaries = [b for b in binaries if b["file"].startswith("current/")]
 if source["jobs"]["verify"] == "success" and len(current_binaries) != 1:
     errors.append("Successful verification must supply exactly one production JAR.")
@@ -229,6 +263,10 @@ for report in reports:
     origin = report["source"]
     if str(report["runId"]) != str(origin["runId"]) or report["commit"] != origin["commit"]:
         errors.append("A current report has the wrong tested source: " + report["file"])
+    if origin["kind"] == SIZE_KIND:
+        if (size_gap is None or report["suite"] != "size-only" or report["profile"] != "unyieldingTest"
+                or not size_scope_matches(report)):
+            errors.append("The new native report must identify only controlled size and explicitly missing actual Fae coverage: " + report["file"])
     if not report["rendered"]:
         continue
     if origin["job"]["conclusion"] == "success" and report["status"] != "passed":
@@ -281,6 +319,46 @@ def require_runtime_file(relative, profile, side="DEDICATED_SERVER", expected_pr
         errors.append("The preserved JVM proof does not match the report's final process: " + relative)
 
 
+def validate_size_input(report, artifact_root):
+    """The new fixtures must have used the downloaded original, without a main build."""
+    binary = report.get("binary") or {}
+    origin = binary.get("productionOrigin")
+    label = report["file"]
+    if not isinstance(origin, dict):
+        errors.append("Controlled-size report is missing the original-artifact receipt identity: " + label)
+        return
+    for key, expected in ORIGINAL_SOURCE.items():
+        if origin.get(key) != expected:
+            errors.append("Controlled-size production origin has the wrong " + key + ": " + label)
+    receipt_file = artifact_root + "/original-jar-receipt.json"
+    receipt_path = OUT / receipt_file
+    if not receipt_path.is_file():
+        errors.append("Controlled-size job is missing its original download receipt: " + receipt_file)
+        return
+    receipt = json.loads(receipt_path.read_text())
+    if (any(receipt.get(key) != value for key, value in ORIGINAL_SOURCE.items())
+            or any(receipt.get("jar", {}).get(key) != value for key, value in ORIGINAL_JAR.items())
+            or receipt.get("jar", {}).get("path") != binary.get("path")
+            or not Path(str(binary.get("path", ""))).is_absolute()
+            or origin.get("jar") != receipt.get("jar")):
+        errors.append("Controlled-size download receipt disagrees with the original archive or selected file: " + label)
+    receipt_identity = origin.get("receipt", {})
+    if receipt_identity.get("bytes") != receipt_path.stat().st_size or receipt_identity.get("sha256") != digest(receipt_path):
+        errors.append("Controlled-size report does not preserve the exact original receipt bytes: " + label)
+
+    prepare = OUT / artifact_root / "client-evidence/prepare.log"
+    graphs = re.findall(r"CARRY_ORIGINAL_JAR_TASK_GRAPH ([^\r\n]+)", prepare.read_text() if prepare.is_file() else "")
+    tasks = [task.strip() for task in graphs[0].split(",")] if len(graphs) == 1 else []
+    names = {task.rsplit(":", 1)[-1] for task in tasks}
+    forbidden = names & {"compileJava", "processResources", "classes", "jar", "sourcesJar"}
+    required = {"compileGametestJava", "createClientProbeServerLaunchScript",
+                "createClientProbeALaunchScript", "createClientProbeBLaunchScript"}
+    if len(graphs) != 1 or forbidden or not required.issubset(names):
+        errors.append("Controlled-size launch preparation lacks an unambiguous fixture-only task graph: " + label)
+    report["originalArchiveInput"] = {"receiptFile": receipt_file, "receiptSHA256": digest(receipt_path),
+                                      "taskGraph": tasks, "forbiddenProductionTasks": sorted(forbidden)}
+
+
 if runtime_required and isinstance(target_baseline, dict):
     native_profile = target_baseline["scope"]["nativeProfile"]
     successful_profiles = source.get("compatibilityProfiles", {})
@@ -315,6 +393,12 @@ if runtime_required and isinstance(target_baseline, dict):
         if report["rendered"]:
             expected_phases = ["initial"] + ["restart-" + str(i + 1)
                                               for i in range(len(report["lifecycle"].get("restarts", [])))]
+            if report["source"]["kind"] == SIZE_KIND:
+                validate_size_input(report, artifact_root)
+                packaged = report["binary"]
+                expected_phases = ["initial"]
+                if report["lifecycle"].get("restarts"):
+                    errors.append("The narrow controlled-size suite must not repeat the previous lifecycle suites: " + report["file"])
             if report.get("profile") != native_profile:
                 errors.append("A passing native suite did not use the combined target profile: " + report["file"])
             if report.get("realNeoForgeClients") != 2:
@@ -368,6 +452,7 @@ if runtime_required and isinstance(target_baseline, dict):
 
 index = {"commit": commit, "runId": run, "runUrl": base + "/actions/runs/" + run,
          "evidenceSource": source,
+         "sizeGap": size_gap,
          "jobs": source["jobs"],
          "captures": captures, "reports": reports, "binaries": binaries,
          "runtimeProofFiles": [{"file": file, "profile": proof.get("profile"), "side": proof.get("side"),
@@ -388,6 +473,11 @@ index = {"commit": commit, "runId": run, "runUrl": base + "/actions/runs/" + run
                         "Historical wholeServer timing labels refer to a vanilla ring that excludes NeoForge server Post handlers. Read PROFILING-AND-VISUAL-REVIEW.md; newer serverPhaseMetrics explicitly measure from highest-priority Pre through lowest-priority Post.",
                         "100 carried entities does not mean 100 connected players.",
                         "Only isolated fixture worlds and test identities are used; world/player save data and game assets are excluded."]}
+if size_gap is not None:
+    index["boundaries"] += [
+        "The new native suite uses controlled vanilla scale 0.67 for the carrier and 1.0 for the passenger. The effective Fae profile and provider hosting are unconfirmed; actualFaeTested remains false.",
+        "The delivered production archive is downloaded unchanged from its original artifact. New fixture build wiring differs; production code, target baseline, JVM setup and the original six component results remain separately identified.",
+        "Only the narrow controlled-size scenario is new. Existing carry, house, provider and 100-entity evidence is reused without replaying those suites."]
 (OUT / "EVIDENCE-INDEX.json").write_text(json.dumps(index, indent=2) + "\n")
 shutil.copy2(ROOT / "docs" / "profiling-scope.md", OUT / "PROFILING-AND-VISUAL-REVIEW.md")
 checkpoint = ROOT / "docs" / ("verification-" + evidence_run + ".md")
@@ -395,6 +485,8 @@ if not checkpoint.is_file() and runtime_required:
     checkpoint = ROOT / "docs" / "verification-unyielding-baseline.md"
 if checkpoint.is_file():
     shutil.copy2(checkpoint, OUT / "VERIFICATION.md")
+if size_gap is not None:
+    shutil.copy2(ROOT / "docs" / "verification-controlled-size.md", OUT / "SIZE-VERIFICATION.md")
 production_origin = source.get("productionSource") or component_by_kind["verified-jar"]["source"]
 lines = ["# Carry Everything evidence batch", "", f"Packaging commit: `{commit}`", "",
          f"[Evidence packaging run {run}]({index['runUrl']})", "",
@@ -416,6 +508,11 @@ lines += ["", "Each original PNG is listed with its SHA-256, source commit and r
           "See [the checkpoint](VERIFICATION.md) for its explicitly observed or pending scope and remaining gaps; raw reports remain authoritative for this run's outcomes.",
           "", "## Original build and gameplay job outcomes", ""]
 lines += [f"- {name}: {result}" for name, result in index["jobs"].items()]
+if size_gap is not None:
+    lines += ["", "## Controlled-size native gap check", "",
+              "This separate size-only report tests a 0.67-scale carrier and a 1.0-scale passenger using Minecraft's base scale attribute. Actual Fae compatibility remains unverified: `actualFaeTested: false`, `controlledSizeOnly: true`.",
+              "The effective Fae profile and provider hosting are unconfirmed. The test uses the original delivered JAR and exact download receipt; fixture build wiring changed, so this is not a claim that build.gradle is unchanged.",
+              "See [the size-only checkpoint](SIZE-VERIFICATION.md) and its component report for the actual result. The existing baseline checkpoint and all earlier source identities remain separate."]
 lines += ["", "## Selected component origins", "",
           "| Component | Original run | Commit | Job | Result | Reused |",
           "| --- | --- | --- | --- | --- | --- |"]
