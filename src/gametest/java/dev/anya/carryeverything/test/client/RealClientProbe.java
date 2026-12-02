@@ -21,7 +21,11 @@ import java.util.UUID;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -170,6 +174,18 @@ public final class RealClientProbe {
         if (operation.equals("quit")) {
             finish(minecraft, null);
             minecraft.stop();
+            return;
+        }
+        if (operation.equals("reconnect")) {
+            if (minecraft.player != null || minecraft.level != null || minecraft.getConnection() != null)
+                throw new IllegalStateException("Reconnect requires the previous native connection to be closed");
+            // Same ordinary multiplayer connection screen as the native Join
+            // action. The fixture can reconnect only to its localhost server.
+            minecraft.disconnect(new TitleScreen());
+            ConnectScreen.startConnecting(new TitleScreen(), minecraft,
+                    ServerAddress.parseString("127.0.0.1:25565"),
+                    new ServerData("Carry Everything isolated fixture", "127.0.0.1:25565", ServerData.Type.OTHER), false, null);
+            finish(minecraft, null);
             return;
         }
         if (minecraft.player == null || minecraft.level == null || minecraft.gameMode == null
@@ -346,6 +362,9 @@ public final class RealClientProbe {
         result.addProperty("username", minecraft.getUser().getName());
         result.addProperty("screen", minecraft.screen == null ? null : minecraft.screen.getClass().getName());
         result.addProperty("connected", minecraft.player != null && minecraft.level != null && minecraft.getConnection() != null);
+        result.addProperty("hasNativePlayer", minecraft.player != null);
+        result.addProperty("hasNativeWorld", minecraft.level != null);
+        result.addProperty("hasNativeConnection", minecraft.getConnection() != null);
         result.addProperty("fatal", fatal);
         result.add("runtimeProof", RuntimeProof.snapshot());
         result.add("house", JSON.toJsonTree(dev.anya.carryeverything.house.client.HouseClient.observe()));
@@ -400,6 +419,7 @@ public final class RealClientProbe {
             });
             result.add("players", players);
             List<String> trackedPigs = new ArrayList<>();
+            JsonArray trackedPigBodies = new JsonArray();
             JsonArray trackedHouses = new JsonArray();
             double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY, minZ = Double.POSITIVE_INFINITY;
             double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
@@ -421,6 +441,11 @@ public final class RealClientProbe {
                 if (entity.getType() == EntityType.PIG && entity.isAlive()
                         && (observedPigs.isEmpty() || observedPigs.contains(entity.getUUID()))) {
                     trackedPigs.add(entity.getStringUUID());
+                    JsonObject pig = new JsonObject();
+                    pig.addProperty("uuid", entity.getStringUUID());
+                    pig.addProperty("x", entity.getX()); pig.addProperty("y", entity.getY()); pig.addProperty("z", entity.getZ());
+                    addGeometry(pig, (net.minecraft.world.entity.LivingEntity) entity);
+                    trackedPigBodies.add(pig);
                     var box = entity.getBoundingBox();
                     minX = Math.min(minX, box.minX); minY = Math.min(minY, box.minY); minZ = Math.min(minZ, box.minZ);
                     maxX = Math.max(maxX, box.maxX); maxY = Math.max(maxY, box.maxY); maxZ = Math.max(maxZ, box.maxZ);
@@ -430,6 +455,7 @@ public final class RealClientProbe {
             result.addProperty("trackedHouseBodyCount", trackedHouses.size());
             trackedPigs.sort(String::compareTo);
             result.add("trackedLivingPigUuids", JSON.toJsonTree(trackedPigs));
+            result.add("trackedPigEntities", trackedPigBodies);
             if (!trackedPigs.isEmpty()) {
                 JsonObject bounds = new JsonObject();
                 bounds.addProperty("minX", minX); bounds.addProperty("minY", minY); bounds.addProperty("minZ", minZ);
@@ -440,7 +466,7 @@ public final class RealClientProbe {
         return result;
     }
 
-    private static void addGeometry(JsonObject result, net.minecraft.world.entity.player.Player player) {
+    private static void addGeometry(JsonObject result, net.minecraft.world.entity.LivingEntity player) {
         var box = player.getBoundingBox();
         JsonObject bounds = new JsonObject();
         bounds.addProperty("minX", box.minX); bounds.addProperty("minY", box.minY); bounds.addProperty("minZ", box.minZ);
@@ -450,6 +476,7 @@ public final class RealClientProbe {
         result.addProperty("width", player.getBbWidth());
         result.addProperty("scale", player.getAttributeValue(Attributes.SCALE));
         result.addProperty("scaleBase", player.getAttribute(Attributes.SCALE).getBaseValue());
+        result.addProperty("health", player.getHealth());
         result.addProperty("blockCollision", player.level().getBlockCollisions(player, box.deflate(0.002)).iterator().hasNext());
         result.addProperty("noPhysics", player.noPhysics);
         result.addProperty("inWall", player.isInWall());
@@ -458,6 +485,7 @@ public final class RealClientProbe {
         result.addProperty("pose", player.getPose().name());
         result.addProperty("passenger", player.isPassenger());
         Entity vehicle = player.getVehicle();
+        result.addProperty("vehicle", vehicle == null ? null : vehicle.getStringUUID());
         result.addProperty("vehicleType", vehicle == null ? null : BuiltInRegistries.ENTITY_TYPE.getKey(vehicle.getType()).toString());
         result.addProperty("shouldRiderSit", vehicle != null && vehicle.shouldRiderSit());
     }

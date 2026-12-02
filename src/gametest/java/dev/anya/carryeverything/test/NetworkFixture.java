@@ -104,6 +104,9 @@ public final class NetworkFixture {
     private static int sizeObservedTicks, sizeSeatedTicks, sizeCollisionTicks, sizeHazardTicks, sizeNoPhysicsTicks;
     private static float sizeCarrierMinimumHealth, sizePassengerMinimumHealth;
     private static JsonObject sizeFirstUnsafe;
+    private static int branchObservedTicks, branchCollisionTicks, branchHazardTicks, branchNoPhysicsTicks;
+    private static final Map<String, Float> branchMinimumHealth = new LinkedHashMap<>();
+    private static JsonObject branchFirstUnsafe;
     private static final Map<MinecraftServer, ServerPhaseTiming> SERVER_PHASE_TIMINGS = new WeakHashMap<>();
 
     private static final class ServerPhaseTiming {
@@ -161,6 +164,40 @@ public final class NetworkFixture {
             sizeFirstUnsafe.addProperty("noPhysics", noPhysics);
             sizeFirstUnsafe.add("carrier", entityState(carrier, CarryManager.get(event.getServer())));
             sizeFirstUnsafe.add("passenger", entityState(passenger, CarryManager.get(event.getServer())));
+        }
+    }
+
+    /** Normal-size native branch observations, independent of the completed scale suite. */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void observeNativeBranch(ServerTickEvent.Post event) {
+        if (!stage.equals("real-client-branch")) return;
+        MinecraftServer server = event.getServer();
+        List<LivingEntity> members = new ArrayList<>();
+        for (String name : List.of("CarryA", "CarryB")) {
+            ServerPlayer player = server.getPlayerList().getPlayerByName(name);
+            if (player != null) members.add(player);
+        }
+        for (UUID id : FIXTURES.values()) {
+            Entity entity = find(server, id);
+            if (entity instanceof LivingEntity living) members.add(living);
+        }
+        branchObservedTicks++;
+        boolean collision = false, hazard = false, noPhysics = false;
+        for (LivingEntity member : members) {
+            branchMinimumHealth.merge(member.getStringUUID(), member.getHealth(), Math::min);
+            collision |= member.level().getBlockCollisions(member, member.getBoundingBox().deflate(0.002)).iterator().hasNext();
+            hazard |= member.isInWall() || member.isInLava() || member.isOnFire();
+            noPhysics |= member.noPhysics;
+        }
+        if (collision) branchCollisionTicks++;
+        if (hazard) branchHazardTicks++;
+        if (noPhysics) branchNoPhysicsTicks++;
+        if ((collision || hazard || noPhysics) && branchFirstUnsafe == null) {
+            branchFirstUnsafe = new JsonObject();
+            branchFirstUnsafe.addProperty("tick", server.getTickCount());
+            JsonArray bodies = new JsonArray();
+            for (LivingEntity member : members) bodies.add(entityState(member, CarryManager.get(server)));
+            branchFirstUnsafe.add("bodies", bodies);
         }
     }
 
@@ -359,6 +396,30 @@ public final class NetworkFixture {
         }
         switch (requested) {
             case "tree", "logout", "death", "reset", "real-client", "chunk-boundary" -> { }
+            case "real-client-branch" -> {
+                // Two ordinary-size players and two vanilla mobs. Only native
+                // glove interactions may attach them; no carry graph is seeded.
+                level.setBlock(new BlockPos(2, 66, 2), Blocks.SMOOTH_STONE.defaultBlockState(), 3);
+                for (String name : List.of("branch-hand", "branch-nested")) {
+                    Pig pig = EntityType.PIG.create(level);
+                    if (pig == null) throw new IllegalStateException("Could not prepare vanilla branch pig");
+                    boolean nested = name.equals("branch-nested");
+                    pig.moveTo(2.5, nested ? 67 : 65, nested ? 2.5 : -1.5, 0, 0);
+                    pig.setNoAi(true);
+                    pig.setPersistenceRequired();
+                    pig.addTag("carry-ci");
+                    pig.addTag("carry-ci-branch");
+                    level.addFreshEntity(pig);
+                    FIXTURES.put(name, pig.getUUID());
+                }
+                for (int y = 65; y <= 72; y++) for (int z = -3; z <= 3; z++) {
+                    if (z != 0 || y >= 70) level.setBlock(new BlockPos(5, y, z), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+                    if (z != 0 || y >= 68) level.setBlock(new BlockPos(13, y, z), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+                }
+                branchObservedTicks = branchCollisionTicks = branchHazardTicks = branchNoPhysicsTicks = 0;
+                branchMinimumHealth.clear();
+                branchFirstUnsafe = null;
+            }
             case "real-client-size-head", "real-client-size-hand" -> {
                 prepareControlledSize(actor(server, "CarryA"), actor(server, "CarryB"));
                 // One-block-wide openings, all on the same real floor. The
@@ -728,6 +789,30 @@ public final class NetworkFixture {
             if (entity != null) fixtures.add(entry.getKey(), entityState(entity, manager));
         }
         result.add("fixtures", fixtures);
+        if (stage.equals("real-client-branch")) {
+            JsonObject branch = new JsonObject();
+            branch.addProperty("actualFaeTested", false);
+            branch.addProperty("controlledSizeOnly", false);
+            branch.addProperty("scaleMechanism", "Unmodified vanilla player base and effective scale 1.0");
+            branch.addProperty("observedTicks", branchObservedTicks);
+            branch.addProperty("blockCollisionTicks", branchCollisionTicks);
+            branch.addProperty("hazardTicks", branchHazardTicks);
+            branch.addProperty("noPhysicsTicks", branchNoPhysicsTicks);
+            branch.addProperty("collisionTolerance", 0.002);
+            branch.add("minimumHealth", JSON.toJsonTree(branchMinimumHealth));
+            branch.add("logins", JSON.toJsonTree(LOGINS));
+            branch.add("logouts", JSON.toJsonTree(LOGOUTS));
+            branch.add("loadedModIds", JSON.toJsonTree(ModList.get().getMods().stream().map(info -> info.getModId()).sorted().toList()));
+            if (branchFirstUnsafe != null) branch.add("firstUnsafe", branchFirstUnsafe.deepCopy());
+            List<String> pigs = new ArrayList<>();
+            for (ServerLevel world : server.getAllLevels()) for (Entity entity : world.getAllEntities()) {
+                if (entity.getType() == EntityType.PIG && entity.getTags().contains("carry-ci-branch") && entity.isAlive())
+                    pigs.add(entity.getStringUUID());
+            }
+            pigs.sort(String::compareTo);
+            branch.add("independentWorldPigUuids", JSON.toJsonTree(pigs));
+            result.add("nativeBranch", branch);
+        }
         JsonArray stress = new JsonArray();
         int liveStress = 0;
         for (UUID id : STRESS) {

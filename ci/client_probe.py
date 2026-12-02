@@ -41,6 +41,13 @@ SIZE_SCOPE = {
     "carrierScale": 0.67,
     "passengerScale": 1.0,
 }
+BRANCH_SCOPE = {
+    "actualFaeTested": False,
+    "controlledSizeOnly": False,
+    "normalSizeBranchOnly": True,
+    "faeProfileStatus": "missing-effective-profile-and-unconfirmed-provider-hosting",
+    "scaleMechanism": "Unmodified vanilla player base and effective scale 1.0; no Origins provider loaded",
+}
 
 
 def save(path: Path, data: Any) -> None:
@@ -337,6 +344,10 @@ def capture(report: dict, rcon: Rcon, client: Client, scenario: str, label: str,
         shot.update(SIZE_SCOPE)
         shot["productionOrigin"] = report["packagedJar"]["productionOrigin"]
         shot["scope"] = "Original capture of two real NeoForge clients using controlled vanilla base scales, not a Fae provider test"
+    elif SUITE == "branch-only":
+        shot.update(BRANCH_SCOPE)
+        shot["productionOrigin"] = report["packagedJar"]["productionOrigin"]
+        shot["scope"] = "Original native normal-size branching, clearance and middle-carrier reconnect capture; actual Fae remains untested"
     else:
         shot["renderCountMeaning"] = "Unique vanilla pigs submitted to the living-entity renderer in the captured frame; occlusion can hide parts of bodies"
     sidecar = EVIDENCE / Path(shot["file"]).with_suffix(".metadata.json")
@@ -921,12 +932,12 @@ def main() -> int:
         raise SystemExit("Run this Actions harness under xvfb-run; actual rendering is required.")
     if PROFILE not in {"standalone", "ftbTest", "carryonTest", "opacTest", "unyieldingTest"}:
         raise SystemExit("Unknown optional client profile " + PROFILE)
-    if SUITE not in {"carry", "house", "size-only"}:
+    if SUITE not in {"carry", "house", "size-only", "branch-only"}:
         raise SystemExit("Unknown rendered client suite " + SUITE)
-    if SUITE == "size-only":
+    if SUITE in {"size-only", "branch-only"}:
         require(PROFILE == "unyieldingTest" and bool(os.environ.get("CARRY_PACKAGED_JAR"))
                 and bool(os.environ.get("CARRY_ORIGINAL_JAR_RECEIPT")),
-                "Size-only testing requires the unchanged original archive and combined pinned profile")
+                "Narrow native testing requires the unchanged original archive and combined pinned profile")
     workspace = Path(os.environ.get("GITHUB_WORKSPACE", "")).resolve()
     require(workspace == ROOT, "Client harness must run at its checked-out Actions workspace")
     for directory in (EVIDENCE, RUN, BUILD / "client-probe-a", BUILD / "client-probe-b"):
@@ -951,6 +962,13 @@ def main() -> int:
                                 "continuous per-frame client prediction or visual clipping", "Cobblemon Unyielding as a full modpack",
                                 "100 entities or players", "house carrying", "previously completed portal, claim, inventory, death, logout, or restart suites"]
         report["observationScope"] = "Actual server boxes and health are sampled every completed Post tick; both native clients' actual entity boxes are checked at recorded settled snapshots and original captures. Transient client prediction between samples is not excluded."
+    elif SUITE == "branch-only":
+        report.update(BRANCH_SCOPE)
+        report["notCovered"] = ["actual Fae/Origins provider or effective profile", "the completed controlled-scale suite",
+                                "continuous per-frame client prediction or visual clipping", "audible pop assessment",
+                                "full Cobblemon Unyielding pack", "100 entities or players", "house carrying",
+                                "previously completed portal, claims, inventory, death, or process-restart suites"]
+        report["observationScope"] = "All four branch bodies are checked at completed server Post ticks with 0.002-block contact tolerance. Native client bodies are checked at settled snapshots and original captures; transient prediction between samples is not excluded."
     save(EVIDENCE / "report.json", report)
     prepared_world()
     environment = os.environ.copy()
@@ -1041,6 +1059,9 @@ def main() -> int:
             run_house_suite(rcon, clients[0], clients[1], report, restart_session)
         elif SUITE == "size-only":
             run_size_suite(rcon, clients[0], clients[1], report)
+        elif SUITE == "branch-only":
+            from branch_client_probe import run_branch_suite
+            run_branch_suite(rcon, clients[0], clients[1], report)
         else:
             run_suite(rcon, clients[0], clients[1], report)
             reused_run = os.environ.get("CARRY_REUSE_100_RUN")
