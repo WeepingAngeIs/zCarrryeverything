@@ -28,7 +28,16 @@ def physical(snapshot: dict, identities: dict, health: dict, expected_edges: set
             == snapshot["seatPassengerOccurrences"] == count
             and snapshot["duplicateSeatPassengerOccurrences"] == 0 and snapshot["allSeatPassengersAlive"],
             "Carry graph and independent actual seat membership disagree")
-    actual_edges = {(edge["carrier"], edge["rider"], edge["slot"]) for edge in snapshot["tree"]["edges"]}
+    tree = snapshot.get("tree")
+    if tree is None:
+        # The fixture emits a root-specific tree summary only while CarryA is
+        # online. Its global manager edge count and independent seat counts
+        # above remain authoritative when that root disconnects.
+        require("CarryA" not in snapshot["actors"] and count == 0,
+                "A nonempty or online-root branch is missing its tree summary")
+        actual_edges = set()
+    else:
+        actual_edges = {(edge["carrier"], edge["rider"], edge["slot"]) for edge in tree["edges"]}
     require(actual_edges == expected_edges, "The expected branch relationships changed")
     require(set(snapshot["actualSeatRiderUuids"]) == {edge[1] for edge in expected_edges},
             "Actual seat riders disagree with the exact branch members")

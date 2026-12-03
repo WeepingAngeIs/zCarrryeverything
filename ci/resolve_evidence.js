@@ -22,7 +22,11 @@ module.exports = async ({ github, context, core }) => {
   const branchPinned = branchGap && (evidenceOnly || handoffGap) ? JSON.parse(fs.readFileSync('ci/branch-gap-evidence.json', 'utf8')) : null;
   const handoffPinned = handoffGap && (evidenceOnly || hundredGap) ? JSON.parse(fs.readFileSync('ci/handoff-gap-evidence.json', 'utf8')) : null;
   const hundredPinned = hundredGap && (evidenceOnly || rootDisconnectGap) ? JSON.parse(fs.readFileSync('ci/hundred-gap-evidence.json', 'utf8')) : null;
-  const rootDisconnectPinned = rootDisconnectGap && evidenceOnly ? JSON.parse(fs.readFileSync('ci/root-disconnect-gap-evidence.json', 'utf8')) : null;
+  const rootDisconnectRecord = rootDisconnectGap && fs.existsSync('ci/root-disconnect-gap-evidence.json')
+    ? JSON.parse(fs.readFileSync('ci/root-disconnect-gap-evidence.json', 'utf8')) : null;
+  const rootDisconnectPinned = rootDisconnectGap && evidenceOnly ? rootDisconnectRecord : null;
+  if (rootDisconnectGap && evidenceOnly && !Number.isSafeInteger(rootDisconnectPinned?.runId))
+    throw new Error('Evidence-only root-disconnect collection requires a completed pinned component');
   const runId = rootDisconnectGap ? (rootDisconnectPinned ? rootDisconnectPinned.runId : context.runId)
     : hundredGap ? (hundredPinned ? hundredPinned.runId : context.runId)
     : handoffGap ? (handoffPinned ? handoffPinned.runId : context.runId)
@@ -194,7 +198,7 @@ module.exports = async ({ github, context, core }) => {
   const branchFailedAttempts = branchPinned?.failedAttempts ?? [];
   const handoffFailedAttempts = handoffPinned?.failedAttempts ?? [];
   const hundredFailedAttempts = hundredPinned?.failedAttempts ?? [];
-  const rootDisconnectFailedAttempts = rootDisconnectPinned?.failedAttempts ?? [];
+  const rootDisconnectFailedAttempts = rootDisconnectRecord?.failedAttempts ?? [];
   if (!Array.isArray(rootDisconnectFailedAttempts)) throw new Error('Pinned root-disconnect failedAttempts must be an array');
   if (!Array.isArray(hundredFailedAttempts)) throw new Error('Pinned rendered-100 failedAttempts must be an array');
   if (!Array.isArray(sizeFailedAttempts)) throw new Error('Pinned size failedAttempts must be an array');

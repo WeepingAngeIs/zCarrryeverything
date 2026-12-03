@@ -57,6 +57,21 @@ Pending the dedicated `rendered_root_disconnect` job. The raw report and
 original screenshots from its actual run are authoritative; this prepared
 checkpoint does not claim a pass.
 
+The first native attempt, [run 47031493235](https://github.com/WeepingAngeIs/zCarrryeverything/actions/runs/47031493235),
+stopped with a reader `KeyError: tree` after the root disconnected. The fixture
+intentionally omits the root-specific tree summary while CarryA is offline.
+The raw observation already had zero global manager edges, zero independently
+counted seats/riders, a grounded standing passenger at health 20 and both pigs
+at health 10. This partial observation is not a completed case pass.
+
+The reader now accepts that missing summary only when CarryA is absent and all
+global edge and independent seat/rider counts are zero. It does not insert a
+synthetic tree into the report. The original failed artifact `15684216695`
+(653,011 bytes, SHA-256
+`cd64a97d08b8a2801218c950063f8957d12fff5f9f864b2852f0e806c71649b2`)
+and its original screenshots are retained separately. Only this unfinished
+case is retried; the production JAR is unchanged.
+
 ## Boundaries
 
 This is one ordinary disconnect/reconnect case. It does not assess network
