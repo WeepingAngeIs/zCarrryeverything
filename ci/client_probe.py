@@ -69,6 +69,12 @@ ROOT_DISCONNECT_SCOPE = {
     "faeProfileStatus": "missing-effective-profile-and-unconfirmed-provider-hosting",
     "scaleMechanism": "Unmodified vanilla player base and effective scale 1.0; no Origins provider loaded",
 }
+SPAWNER_SCOPE = {
+    "actualFaeTested": False,
+    "controlledSizeOnly": False,
+    "nonOpSpawnerOnly": True,
+    "faeProfileStatus": "missing-effective-profile-and-unconfirmed-provider-hosting",
+}
 
 
 def save(path: Path, data: Any) -> None:
@@ -382,6 +388,10 @@ def capture(report: dict, rcon: Rcon, client: Client, scenario: str, label: str,
         shot.update(ROOT_DISCONNECT_SCOPE)
         shot["productionOrigin"] = report["packagedJar"]["productionOrigin"]
         shot["scope"] = "Original native root-carrier disconnect/reconnect with a continuously connected player passenger; actual Fae remains untested"
+    elif SUITE == "spawner-only":
+        shot.update(SPAWNER_SCOPE)
+        shot["productionOrigin"] = report["packagedJar"]["productionOrigin"]
+        shot["scope"] = "Original native non-op Survival spawner denial and matched non-op Creative pickup/place in the player's own actual OPAC claim"
     else:
         shot["renderCountMeaning"] = "Unique vanilla pigs submitted to the living-entity renderer in the captured frame; occlusion can hide parts of bodies"
     sidecar = EVIDENCE / Path(shot["file"]).with_suffix(".metadata.json")
@@ -966,9 +976,9 @@ def main() -> int:
         raise SystemExit("Run this Actions harness under xvfb-run; actual rendering is required.")
     if PROFILE not in {"standalone", "ftbTest", "carryonTest", "opacTest", "unyieldingTest"}:
         raise SystemExit("Unknown optional client profile " + PROFILE)
-    if SUITE not in {"carry", "house", "size-only", "branch-only", "handoff-only", "hundred-only", "root-disconnect-only"}:
+    if SUITE not in {"carry", "house", "size-only", "branch-only", "handoff-only", "hundred-only", "root-disconnect-only", "spawner-only"}:
         raise SystemExit("Unknown rendered client suite " + SUITE)
-    if SUITE in {"size-only", "branch-only", "handoff-only", "hundred-only", "root-disconnect-only"}:
+    if SUITE in {"size-only", "branch-only", "handoff-only", "hundred-only", "root-disconnect-only", "spawner-only"}:
         require(PROFILE == "unyieldingTest" and bool(os.environ.get("CARRY_PACKAGED_JAR"))
                 and bool(os.environ.get("CARRY_ORIGINAL_JAR_RECEIPT")),
                 "Narrow native testing requires the unchanged original archive and combined pinned profile")
@@ -1021,6 +1031,11 @@ def main() -> int:
                                 "network timeout or abrupt process failure", "every intermediate client prediction frame",
                                 "audible pop assessment", "previously completed drop, self-dismount, middle logout, clearance, handoff, scale, claims, house and stress suites"]
         report["observationScope"] = "One normal native root disconnect/reconnect on the existing approved two-player/two-pig fixture. The passenger stays connected and walks on safe ground. Completed server Post ticks use 0.002-block contact tolerance; native states and original captures are checked at settled observations."
+    elif SUITE == "spawner-only":
+        report.update(SPAWNER_SCOPE)
+        report["notCovered"] = ["unknown modded or generated spawners", "full Cobblemon Unyielding pack", "Fae/Origins",
+                                "previously completed protected/claim-denied spawner, indirect house, carry tree, release, scale, stress and restart suites"]
+        report["observationScope"] = "One ordinary player-placed vanilla spawner. The same native non-op player attempts pickup in Survival, then Creative pickup/place inside their own OPAC claim with bypass modes off. Server interaction receipts, authoritative game mode and operator status, custody, bounded world counts and original spawner NBT are recorded."
     save(EVIDENCE / "report.json", report)
     prepared_world()
     environment = os.environ.copy()
@@ -1123,6 +1138,9 @@ def main() -> int:
         elif SUITE == "root-disconnect-only":
             from root_disconnect_client_probe import run_root_disconnect_suite
             run_root_disconnect_suite(rcon, clients[0], clients[1], report)
+        elif SUITE == "spawner-only":
+            from spawner_client_probe import run_spawner_suite
+            run_spawner_suite(rcon, clients[0], clients[1], report)
         else:
             run_suite(rcon, clients[0], clients[1], report)
             reused_run = os.environ.get("CARRY_REUSE_100_RUN")

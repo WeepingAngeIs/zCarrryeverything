@@ -12,6 +12,7 @@ import dev.anya.carryeverything.block.FtbChunksAdapter;
 import dev.anya.carryeverything.block.OpacAdapter;
 import dev.anya.carryeverything.carry.CarryManager;
 import dev.anya.carryeverything.carry.SafeGround;
+import dev.anya.carryeverything.house.PlacementLedger;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -41,6 +42,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.animal.Pig;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
@@ -108,6 +110,7 @@ public final class NetworkFixture {
     private static final Map<String, Float> branchMinimumHealth = new LinkedHashMap<>();
     private static JsonObject branchFirstUnsafe;
     private static final Map<String, Integer> HANDOFF_INTERACTIONS = new LinkedHashMap<>();
+    private static final List<JsonObject> NATIVE_BLOCK_INTERACTIONS = new ArrayList<>();
     private static final Map<MinecraftServer, ServerPhaseTiming> SERVER_PHASE_TIMINGS = new WeakHashMap<>();
 
     private static final class ServerPhaseTiming {
@@ -210,6 +213,23 @@ public final class NetworkFixture {
                 && event.getTarget().getUUID().equals(FIXTURES.get("handoff-pig"))) {
             HANDOFF_INTERACTIONS.merge(player.getScoreboardName(), 1, Integer::sum);
         }
+    }
+
+    /** Read-only receipt of native block interactions, including canceled ones. */
+    @SubscribeEvent(priority = EventPriority.LOWEST, receiveCanceled = true)
+    public static void observeNativeBlockInteraction(PlayerInteractEvent.RightClickBlock event) {
+        if (!stage.equals("real-client") || !(event.getEntity() instanceof ServerPlayer player)
+                || event.getHand() != InteractionHand.MAIN_HAND || NATIVE_BLOCK_INTERACTIONS.size() >= 32) return;
+        JsonObject observed = new JsonObject();
+        observed.addProperty("player", player.getScoreboardName());
+        observed.addProperty("tick", player.server.getTickCount());
+        observed.addProperty("gameMode", player.gameMode.getGameModeForPlayer().getName());
+        observed.addProperty("operator", player.server.getPlayerList().isOp(player.getGameProfile()));
+        observed.addProperty("operatorCommands", player.hasPermissions(2));
+        observed.addProperty("item", BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()).toString());
+        observed.addProperty("canceled", event.isCanceled());
+        observed.add("position", JSON.toJsonTree(List.of(event.getPos().getX(), event.getPos().getY(), event.getPos().getZ())));
+        NATIVE_BLOCK_INTERACTIONS.add(observed);
     }
 
     @SubscribeEvent
@@ -648,6 +668,7 @@ public final class NetworkFixture {
         memberNetherTravelAttempts = 0;
         expectedChest = null;
         expectedSpawner = null;
+        NATIVE_BLOCK_INTERACTIONS.clear();
         minePosition = null;
         travelDenials = entityDenials = pickupDenials = breakDenials = placeDenials = 0;
     }
@@ -766,6 +787,9 @@ public final class NetworkFixture {
             if (player == null) continue;
             JsonObject item = entityState(player, manager);
             item.addProperty("realPlayer", !(player instanceof FakePlayer));
+            item.addProperty("gameMode", player.gameMode.getGameModeForPlayer().getName());
+            item.addProperty("operator", server.getPlayerList().isOp(player.getGameProfile()));
+            item.addProperty("operatorCommands", player.hasPermissions(2));
             item.addProperty("scale", player.getAttributeValue(Attributes.SCALE));
             item.addProperty("scaleBase", player.getAttribute(Attributes.SCALE).getBaseValue());
             item.addProperty("food", player.getFoodData().getFoodLevel());
@@ -893,6 +917,28 @@ public final class NetworkFixture {
         result.add("claimedDestination", blockState(server.overworld(), FTB_CLAIMED_DESTINATION));
         if (expectedChest != null) result.addProperty("expectedChest", expectedChest);
         if (expectedSpawner != null) result.addProperty("expectedSpawner", expectedSpawner);
+        if (stage.equals("real-client")) {
+            JsonObject nativeBlocks = new JsonObject();
+            nativeBlocks.add("interactions", JSON.toJsonTree(NATIVE_BLOCK_INTERACTIONS));
+            nativeBlocks.addProperty("interactionCountScope", "Server event receipts can include production protection probes; not a click count");
+            UUID sourceOwner = PlacementLedger.owner(server.overworld(), SOURCE);
+            UUID destinationOwner = PlacementLedger.owner(server.overworld(), DESTINATION);
+            nativeBlocks.addProperty("sourceOwner", sourceOwner == null ? null : sourceOwner.toString());
+            nativeBlocks.addProperty("destinationOwner", destinationOwner == null ? null : destinationOwner.toString());
+            List<List<Integer>> spawners = new ArrayList<>();
+            for (int x = 0; x <= 6; x++) for (int y = 64; y <= 68; y++) for (int z = 0; z <= 1; z++) {
+                if (server.overworld().getBlockState(new BlockPos(x, y, z)).is(Blocks.SPAWNER))
+                    spawners.add(List.of(x, y, z));
+            }
+            nativeBlocks.add("worldSpawnerPositions", JSON.toJsonTree(spawners));
+            nativeBlocks.addProperty("worldCountScope", "Prepared source/destination region x=0..6, y=64..68, z=0..1");
+            int droppedSpawners = 0;
+            for (Entity entity : server.overworld().getAllEntities()) {
+                if (entity instanceof ItemEntity item && item.getItem().is(Items.SPAWNER)) droppedSpawners += item.getItem().getCount();
+            }
+            nativeBlocks.addProperty("droppedSpawnerItems", droppedSpawners);
+            result.add("nativeBlocks", nativeBlocks);
+        }
         if (minePosition != null) {
             JsonObject mine = blockState(server.overworld(), minePosition);
             ServerPlayer miner = server.getPlayerList().getPlayerByName("CarryB");

@@ -381,6 +381,7 @@ public final class RealClientProbe {
             result.addProperty("x", minecraft.player.getX()); result.addProperty("y", minecraft.player.getY()); result.addProperty("z", minecraft.player.getZ());
             result.addProperty("yaw", minecraft.player.getYRot()); result.addProperty("pitch", minecraft.player.getXRot());
             result.addProperty("pose", minecraft.player.getPose().name());
+            result.addProperty("creative", minecraft.player.isCreative());
             result.addProperty("shift", minecraft.player.isShiftKeyDown());
             result.addProperty("onGround", minecraft.player.onGround());
             Vec3 velocity = minecraft.player.getDeltaMovement();
