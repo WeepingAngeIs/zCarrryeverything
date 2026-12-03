@@ -77,8 +77,18 @@ The first native attempt, run `47082635461`, fixture commit
 cap/release actions. Its original artifact `15706727733` and failure PNG
 are retained. After the original 100-edge assembly, the root client was no
 longer connected; the preserved snapshot retains 100 live pigs and zero seats.
-An evidence-only hosted inspection reads the original saved logs to establish
-why it disconnected. This is not a cap or ordinary-release pass.
+Evidence-only inspection in run `47084136898`, commit
+`c1c70dd52e3addaa60560a9ec66a170f3b27990b`, confirms both the server and
+native client reported **Kicked for spamming**. All 100 original pigs were
+alive at health 10 and safely grounded with zero seats after that disconnect.
+This remains a failed setup attempt, not a cap or ordinary-release pass.
+
+The fixture correction lets 2,400 actual server ticks elapse without another
+chat command after bulk operator assembly, before removing operator access.
+The vanilla spam guard is neither reset nor disabled. Both native clients
+continue ticking on the same fixture; pig identity and health remain checked.
+This is a setup pause, not a performance interval. The requested native cap
+and release checks are still pending the corrected hosted attempt.
 
 ## Scope
 

@@ -525,6 +525,9 @@ jobs:
           CARRY_CLIENT_PROFILE: unyieldingTest
           CARRY_CLIENT_SUITE: cap-release-only
         run: xvfb-run -a -s '-screen 0 1600x900x24' python3 ci/client_probe.py
+      - name: Inspect original native cap evidence and render captures for review
+        if: always()
+        run: python3 ci/inspect_native_cap_evidence.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

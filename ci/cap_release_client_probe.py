@@ -119,6 +119,24 @@ def run_case(rcon, a, b, report):
     report["rendered"] = True
     report["realNeoForgeClients"] = 2
     expected, assembled, topology = hundred.assemble_existing(rcon, a, b)
+    # Bulk operator setup accumulates vanilla command spam debt. Leave the
+    # normal guard intact and allow 2400 actual SERVER ticks without another
+    # chat command before changing to ordinary non-op controls. Native wait
+    # actions only let the real client keep ticking; no throttle is reset.
+    original_health = pigs(assembled, expected)
+    cooled = assembled
+    while cooled["tick"] - assembled["tick"] < 2400:
+        a.command("wait", ticks=400, timeout=60)
+        cooled = rcon.fixture()
+        hundred.membership(cooled, expected)
+        pigs(cooled, expected, original_health)
+    report["fixtureCommandCooldown"] = {
+        "reason": "Let native operator setup command traffic age out before non-op controls; vanilla spam guard unchanged",
+        "serverTicks": cooled["tick"] - assembled["tick"],
+        "startTick": assembled["tick"], "endTick": cooled["tick"],
+        "performanceProfile": False,
+    }
+    native.trace("stage", name="operator-setup-command-traffic-settled", **report["fixtureCommandCooldown"])
     # Reuse the approved assembly; operator commands only prepare the 96
     # mob-to-mob links. Both tested player actions below are non-op controls.
     for client in (a, b):
