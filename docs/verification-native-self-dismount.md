@@ -57,7 +57,52 @@ the exact run, fixture commit, JAR, client state and server observations.
 
 ## Result
 
-Pending the corrected dedicated `rendered_self_dismount` job. The first run,
+**Passed: six checks and two original rendered PNGs** in native job
+[`144125086169`](https://github.com/WeepingAngeIs/zCarrryeverything/actions/runs/47069534636/job/144125086169),
+run `47069534636`, fixture commit
+`6846f5e841dca76074d5569e4702e79a8f97b083`.
+
+The original native artifact is
+[`15701777264`](https://github.com/WeepingAngeIs/zCarrryeverything/actions/runs/47069534636/artifacts/15701777264):
+422,914 bytes, ZIP SHA-256
+`d9ce9e4467a425399eac03bedee8ee4f7c8ebd7eece1746174a5e3df2f8a6129`.
+Its unchanged `client-evidence/report.json` is 796,495 bytes, SHA-256
+`ff68f3b2f6c7c5fbb4b00b1d29c9ce40a6ccdfcec9ee6e3466e45fa1c018c959`.
+
+| Observed native step | Result |
+| --- | --- |
+| Initial runtime and ordinary head-seat interaction | Two real non-op Survival players at base/effective scale 1.0; one unique rider and live seat, matching both clients. |
+| Passenger's native sneak self-dismount | Both players standing safely, health 20, unchanged inventories; zero graph edges, live seats, riders, passenger occurrences and duplicates. Both clients track zero carry seats and exactly the same two unique players. |
+| First native walk out of initial body contact | Passenger moves 4.480929806110742 blocks. Initial player boxes overlap; carrier receives a 0.18679489763328427-block nudge in negative X. The final boxes are separate, with zero carry relationships. |
+| Further independent native walk | Passenger moves another 2.586556058338707 blocks. Carrier displacement is exactly zero on all three axes. Native and server observations agree. |
+| Native key release and thirty additional idle ticks | Both players' displacement is exactly zero on all three axes. No held movement keys, carried pose, vehicle, tracked seat or duplicate player remains. |
+
+The server and both clients independently confirmed Minecraft 1.21.1,
+NeoForge 21.1.249, Java 21.0.13.1+2-LTS, Carry On 2.2.6, OPAC 0.33.0 and
+the unchanged alpha.2 archive hash. Original-JAR preparation did not compile
+production classes or rebuild the JAR. Both clients quit normally and the
+server stopped normally, each with exit code zero.
+
+### Original rendered captures
+
+Both unedited PNGs are 800 x 600, under `client-evidence/screenshots/` in the
+native artifact. Their sidecars tie the captures to the exact native run,
+fixture commit, production archive, live client and before/after server state.
+
+| Original PNG | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `CarryA-native-self-dismount-before.png` | 69,959 | `5122ad310a8fc61768710801606dd5c8ae14a5e10cd1c870f2b4bfc50a39f9f6` |
+| `CarryA-native-self-dismount-walked-and-stopped.png` | 62,361 | `458e5473f336e76fa6f5e94caec27fafb492c7bb112fe8a3d1e69792da5284f8` |
+
+Visual review confirms the first frame shows the seated player above the
+carrier and the second shows both players separately on the floor, with the
+former passenger farther away. The screenshot records a rendered instant;
+native input receipts and authoritative coordinates establish movement and
+the following stop. This is no new Fae or scale result.
+
+### Preserved first attempt
+
+The first run,
 `47068726952`, at fixture commit `ead6cc2ffb78d7716cecee6de8e51beb66fd1a0d`,
 failed an overstrict fixture assertion that the carrier must remain still
 even during initial player contact. Its original report and two PNGs remain
@@ -74,8 +119,12 @@ relabeled as a pass and did not finish the later idle-stop check.
 The corrected observation records initial contact explicitly, then retains
 the strict stationary-carrier check for additional native walking after the
 players are separated, followed by the idle-stop check. It changes only the
-fixture, not production behavior. Original reports, screenshots, archive
-receipts and the three actual JVM proofs will record the final result.
+fixture, not production behavior. The successful result above and the first
+failed attempt remain separate. Final evidence-only collection pins the
+successful original native component and reuses the previous twelve
+components without replaying gameplay. The packaging run/commit are recorded
+separately in `SOURCE.json` and `EVIDENCE-INDEX.json` in the consolidated
+artifact; all original reports and captures retain their bytes and identities.
 
 ## Scope
 

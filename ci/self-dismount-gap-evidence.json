@@ -1,4 +1,8 @@
 {
+  "runId": 47069534636,
+  "commit": "6846f5e841dca76074d5569e4702e79a8f97b083",
+  "artifactId": 15701777264,
+  "jobId": 144125086169,
   "failedAttempts": [
     {
       "runId": 47068726952,

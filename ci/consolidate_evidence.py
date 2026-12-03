@@ -782,7 +782,7 @@ if spawner_gap is not None:
               "See [the spawner checkpoint](SPAWNER-VERIFICATION.md) and the original native report/captures for the actual result, operator/mode observations, full spawner payload comparison and bounded count scope."]
 if self_dismount_gap is not None:
     lines += ["", "## Native self-dismount followed by walking", "",
-              "One ordinary normal-size player self-dismounts with the native sneak key, then walks and stops while the former carrier remains still. Server and both native client seat/player identities are recorded on the original alpha.2 archive with both integrations.",
+              "One ordinary normal-size player self-dismounts with the native sneak key, walks out of initial body contact, then walks independently while the former carrier stays still and stops normally. Server and both native client seat/player identities are recorded on the original alpha.2 archive with both integrations.",
               "See [the self-dismount checkpoint](SELF-DISMOUNT-VERIFICATION.md) and its original report/captures. This is no Fae or controlled size substitute; prior completed suites are reused."]
 if index["reportingErrata"]:
     lines += ["", "### Original branch report summary erratum", "",
