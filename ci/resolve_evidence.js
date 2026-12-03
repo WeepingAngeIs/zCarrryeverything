@@ -192,6 +192,31 @@ module.exports = async ({ github, context, core }) => {
     }
     if (chosen.workflow_run && chosen.workflow_run.head_sha !== spec.commit)
       throw new Error('Artifact belongs to a different commit: ' + name);
+    if (spec.startupFailure) {
+      const startup = spec.startupFailure;
+      const failed = job.steps?.find(step => step.name === startup.failedStep);
+      const skipped = job.steps?.find(step => step.name === startup.skippedStep);
+      if (!preserveFailure || spec.kind !== 'spawner-visual-evidence'
+          || startup.phase !== 'original-jar-download'
+          || startup.failedStep !== 'Download and verify the original delivered production JAR'
+          || startup.skippedStep !== 'Non-op Survival spawner denial and matched native Creative control'
+          || failed?.status !== 'completed' || failed?.conclusion !== 'failure'
+          || skipped?.status !== 'completed' || skipped?.conclusion !== 'skipped'
+          || failed.number >= skipped.number
+          || chosen.size_in_bytes !== startup.archiveBytes
+          || chosen.digest !== 'sha256:' + startup.archiveSHA256
+          || !/^[0-9a-f]{64}$/.test(startup.archiveSHA256)
+          || startup.members?.length !== 1
+          || startup.members[0].file !== 'environment/java-runtime.json'
+          || !Number.isSafeInteger(startup.members[0].bytes)
+          || !/^[0-9a-f]{64}$/.test(startup.members[0].sha256))
+        throw new Error('A report-free startup failure requires its exact artifact and observed pre-launch failed/skipped steps');
+      const stepProof = step => ({ name: step.name, number: step.number,
+        status: step.status, conclusion: step.conclusion });
+      origin.startupFailure = { phase: startup.phase, reason: startup.reason, reportExpected: false,
+        failedStep: stepProof(failed), skippedStep: stepProof(skipped), members: startup.members,
+        archive: { id: chosen.id, bytes: chosen.size_in_bytes, sha256: startup.archiveSHA256 } };
+    }
     const row = { id: chosen.id, name: chosen.name, created_at: chosen.created_at,
       size_in_bytes: chosen.size_in_bytes, digest: chosen.digest, source: origin };
     if (!preserveFailure) superseded.push(...matches.filter(item => item.id !== chosen.id).map(item => ({

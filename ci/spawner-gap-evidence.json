@@ -1,10 +1,29 @@
 {
+  "runId": 47051624443,
+  "commit": "1130dd90522a8fa8b10d379d36e941fe45dedb99",
+  "artifactId": 15693112032,
+  "jobId": 144064717410,
   "failedAttempts": [
     {
       "runId": 47051358722,
       "commit": "15c346e4d02fb8012b4ff60ab0eff4cd710c4462",
       "artifactId": 15692783995,
-      "jobId": 144063814032
+      "jobId": 144063814032,
+      "startupFailure": {
+        "phase": "original-jar-download",
+        "reason": "GitHub artifact storage returned HTTP 503 / ServerBusy before any fixture compilation or game launch.",
+        "failedStep": "Download and verify the original delivered production JAR",
+        "skippedStep": "Non-op Survival spawner denial and matched native Creative control",
+        "archiveBytes": 472,
+        "archiveSHA256": "4bd0b580e2c181e2b31eda2cb3f550e349bb4db35d235cbe6e9893ab836f6606",
+        "members": [
+          {
+            "file": "environment/java-runtime.json",
+            "bytes": 514,
+            "sha256": "4d6a4b37375756368b8de76810aaa1abe1c51bc61bd094bfabdbdb0698804c27"
+          }
+        ]
+      }
     }
   ]
 }

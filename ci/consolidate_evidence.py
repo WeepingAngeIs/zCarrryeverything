@@ -365,7 +365,22 @@ if failed_startup_report is not None:
 
 for relative, origin in preserved_roots.items():
     matching = [report for report in reports if report["file"].startswith(relative + "/")]
-    if not matching:
+    startup = origin.get("startupFailure")
+    if startup is not None:
+        # A failed download happens before a report or rendered frame exists.
+        # Require the observed skipped gameplay step and exact environment-only
+        # member set; never excuse a missing report from a launched game.
+        expected_members = startup.get("members", [])
+        actual_members = [{"file": str(path.relative_to(OUT / relative)), "bytes": path.stat().st_size,
+                           "sha256": digest(path)} for path in sorted((OUT / relative).rglob("*")) if path.is_file()]
+        if (origin["kind"] != SPAWNER_KIND or startup.get("phase") != "original-jar-download"
+                or startup.get("reportExpected") is not False
+                or startup.get("failedStep", {}).get("conclusion") != "failure"
+                or startup.get("skippedStep", {}).get("conclusion") != "skipped"
+                or expected_members != actual_members or len(actual_members) != 1
+                or actual_members[0]["file"] != "environment/java-runtime.json" or matching):
+            errors.append("Report-free startup failure lacks its exact pre-launch evidence: " + relative)
+    elif not matching:
         errors.append("Preserved failed job has no original report: " + relative)
     for report in matching:
         # A gameplay report may be passed while the job failed in teardown.
@@ -756,7 +771,9 @@ if source.get("preservedFailures"):
     for artifact in source["preservedFailures"]:
         origin = artifact["source"]
         job = origin["job"]
-        lines.append(f"- {origin['kind']}: original job [{job['id']}]({job['url']}) was **{job['conclusion']}** in run {origin['runId']}, commit `{origin['commit']}`. Exact artifact {artifact['id']} is retained at `{artifact['directory']}`; its report's gameplay status remains unchanged.")
+        detail = ("The pinned artifact download failed and the native gameplay step was skipped; this environment-only artifact has no gameplay report or screenshot."
+                  if origin.get("startupFailure") else "Its original report's gameplay status remains unchanged.")
+        lines.append(f"- {origin['kind']}: original job [{job['id']}]({job['url']}) was **{job['conclusion']}** in run {origin['runId']}, commit `{origin['commit']}`. Exact artifact {artifact['id']} is retained at `{artifact['directory']}`. {detail}")
 lines += ["", "## Original captures", "", "| File | Source run | SHA-256 |", "| --- | --- | --- |"]
 lines += [f"| [{c['file']}]({c['file']}) | [{c['runId']}]({c['runUrl']}) | `{c['sha256']}` |" for c in captures]
 if errors:
