@@ -29,13 +29,15 @@ handoff_gap = source.get("handoffGap")
 hundred_gap = source.get("hundredGap")
 root_disconnect_gap = source.get("rootDisconnectGap")
 spawner_gap = source.get("spawnerGap")
+self_dismount_gap = source.get("selfDismountGap")
 SIZE_KIND = "size-visual-evidence"
 BRANCH_KIND = "branch-visual-evidence"
 HANDOFF_KIND = "handoff-visual-evidence"
 HUNDRED_KIND = "hundred-visual-evidence"
 ROOT_DISCONNECT_KIND = "root-disconnect-visual-evidence"
 SPAWNER_KIND = "spawner-visual-evidence"
-NARROW_KINDS = {SIZE_KIND, BRANCH_KIND, HANDOFF_KIND, HUNDRED_KIND, ROOT_DISCONNECT_KIND, SPAWNER_KIND}
+SELF_DISMOUNT_KIND = "self-dismount-visual-evidence"
+NARROW_KINDS = {SELF_DISMOUNT_KIND, SIZE_KIND, BRANCH_KIND, HANDOFF_KIND, HUNDRED_KIND, ROOT_DISCONNECT_KIND, SPAWNER_KIND}
 SIZE_FLAGS = {"actualFaeTested": False, "controlledSizeOnly": True,
               "faeProfileStatus": "missing-effective-profile-and-unconfirmed-provider-hosting"}
 BRANCH_FLAGS = {**SIZE_FLAGS, "controlledSizeOnly": False, "normalSizeBranchOnly": True}
@@ -43,7 +45,8 @@ HANDOFF_FLAGS = {**SIZE_FLAGS, "controlledSizeOnly": False, "normalSizeHandoffOn
 HUNDRED_FLAGS = {**SIZE_FLAGS, "controlledSizeOnly": False, "rendered100Only": True, "is100PlayerTest": False}
 ROOT_DISCONNECT_FLAGS = {**SIZE_FLAGS, "controlledSizeOnly": False, "normalSizeRootDisconnectOnly": True}
 SPAWNER_FLAGS = {**SIZE_FLAGS, "controlledSizeOnly": False, "nonOpSpawnerOnly": True}
-NARROW_FLAGS = {SIZE_KIND: SIZE_FLAGS, BRANCH_KIND: BRANCH_FLAGS, HANDOFF_KIND: HANDOFF_FLAGS,
+SELF_DISMOUNT_FLAGS = {**SIZE_FLAGS, "controlledSizeOnly": False, "normalSizeSelfDismountOnly": True}
+NARROW_FLAGS = {SELF_DISMOUNT_KIND: SELF_DISMOUNT_FLAGS, SIZE_KIND: SIZE_FLAGS, BRANCH_KIND: BRANCH_FLAGS, HANDOFF_KIND: HANDOFF_FLAGS,
                 HUNDRED_KIND: HUNDRED_FLAGS, ROOT_DISCONNECT_KIND: ROOT_DISCONNECT_FLAGS, SPAWNER_KIND: SPAWNER_FLAGS}
 
 
@@ -63,6 +66,8 @@ def hundred_scope_matches(value):
 
 
 def narrow_scope_matches(kind, value):
+    if kind == SELF_DISMOUNT_KIND:
+        return self_dismount_scope_matches(value)
     if kind == SPAWNER_KIND:
         return spawner_scope_matches(value)
     if kind == ROOT_DISCONNECT_KIND:
@@ -86,6 +91,10 @@ def root_disconnect_scope_matches(value):
 
 def spawner_scope_matches(value):
     return all(value.get(key) == expected for key, expected in SPAWNER_FLAGS.items())
+
+
+def self_dismount_scope_matches(value):
+    return all(value.get(key) == expected for key, expected in SELF_DISMOUNT_FLAGS.items())
 
 
 base = "https://github.com/WeepingAngeIs/zCarrryeverything"
@@ -130,6 +139,11 @@ if spawner_gap is not None and (root_disconnect_gap is None or not isinstance(sp
         or spawner_gap.get("suite") != "spawner-only" or not spawner_scope_matches(spawner_gap)
         or spawner_gap.get("productionArchiveReused") is not True):
     raise SystemExit("The spawner component must retain its non-op mode boundary and original archive")
+
+if self_dismount_gap is not None and (spawner_gap is None or not isinstance(self_dismount_gap, dict)
+        or self_dismount_gap.get("suite") != "self-dismount-only" or not self_dismount_scope_matches(self_dismount_gap)
+        or self_dismount_gap.get("productionArchiveReused") is not True):
+    raise SystemExit("The self-dismount component must retain its ordinary native case and original archive")
 
 # The repair/packaging run is not the source of every component. Keep the
 # original job identity beside each artifact instead of relabeling its contents.
@@ -327,6 +341,7 @@ for path in sorted(OUT.rglob("*")):
                         "is100PlayerTest": data.get("is100PlayerTest"),
                         "normalSizeRootDisconnectOnly": data.get("normalSizeRootDisconnectOnly"),
                         "nonOpSpawnerOnly": data.get("nonOpSpawnerOnly"),
+                        "normalSizeSelfDismountOnly": data.get("normalSizeSelfDismountOnly"),
                         "launchMode": data.get("launchMode"),
                         "targetBaseline": data.get("targetBaseline"),
                         "runtimeProofs": data.get("runtimeProofs", []),
@@ -345,7 +360,7 @@ for path in sorted(OUT.rglob("*")):
 for job, artifact_kind in (("visual", "visual-evidence"), ("houseVisual", "house-visual-evidence"),
                            ("sizeVisual", SIZE_KIND), ("branchVisual", BRANCH_KIND), ("handoffVisual", HANDOFF_KIND),
                            ("hundredVisual", HUNDRED_KIND), ("rootDisconnectVisual", ROOT_DISCONNECT_KIND),
-                           ("spawnerVisual", SPAWNER_KIND)):
+                           ("spawnerVisual", SPAWNER_KIND), ("selfDismountVisual", SELF_DISMOUNT_KIND)):
     if source["jobs"].get(job) != "success":
         continue
     expected = component_path(artifact_kind, "client-evidence/report.json")
@@ -439,6 +454,10 @@ for report in reports:
         if (spawner_gap is None or report["suite"] != "spawner-only" or report["profile"] != "unyieldingTest"
                 or not spawner_scope_matches(report)):
             errors.append("The spawner report must identify only the non-op native mode boundary and original archive: " + report["file"])
+    if origin["kind"] == SELF_DISMOUNT_KIND:
+        if (self_dismount_gap is None or report["suite"] != "self-dismount-only" or report["profile"] != "unyieldingTest"
+                or not self_dismount_scope_matches(report)):
+            errors.append("The self-dismount report must identify its ordinary native case and original archive: " + report["file"])
     if not report["rendered"]:
         continue
     if origin["job"]["conclusion"] == "success" and report["status"] != "passed":
@@ -630,6 +649,7 @@ index = {"commit": commit, "runId": run, "runUrl": base + "/actions/runs/" + run
          "hundredGap": hundred_gap,
          "rootDisconnectGap": root_disconnect_gap,
          "spawnerGap": spawner_gap,
+         "selfDismountGap": self_dismount_gap,
          "jobs": source["jobs"],
          "captures": captures, "reports": reports, "binaries": binaries,
          "reportingErrata": [report["reportingErratum"] for report in reports if "reportingErratum" in report],
@@ -677,6 +697,10 @@ if spawner_gap is not None:
     index["boundaries"] += [
         "The spawner-only component adds native non-op Survival pickup denial and a matched non-op Creative pickup/place control for the same player-placed vanilla spawner inside the player's actual OPAC claim. Server receipts identify actor mode and operator status; no bypass or synthetic denial flags are used.",
         "Full spawner NBT equality excludes coordinates and regenerated placement bookkeeping. World spawner counts cover the declared prepared source/destination region. Previous protected/claim-denied and indirect house spawner evidence remains at its original identity and is not replayed."]
+if self_dismount_gap is not None:
+    index["boundaries"] += [
+        "The self-dismount-only component adds one ordinary head-seated player using native sneak, then native forward input and key-release stop. Both players keep unmodified scale 1.0. Server graph/live seat counts and both clients tracked seats/unique players establish cleanup at settled observations.",
+        "Earlier normal-size native evidence showed self-dismount and zero seats but did not issue directional walking afterward; its separate drop-walking case and controlled-size hand-carry case are retained at their original scope, not substituted."]
 (OUT / "EVIDENCE-INDEX.json").write_text(json.dumps(index, indent=2) + "\n")
 shutil.copy2(ROOT / "docs" / "profiling-scope.md", OUT / "PROFILING-AND-VISUAL-REVIEW.md")
 checkpoint = ROOT / "docs" / ("verification-" + evidence_run + ".md")
@@ -706,6 +730,8 @@ if root_disconnect_gap is not None:
     shutil.copy2(ROOT / "docs" / "verification-native-root-disconnect.md", OUT / "ROOT-DISCONNECT-VERIFICATION.md")
 if spawner_gap is not None:
     shutil.copy2(ROOT / "docs" / "verification-native-spawner.md", OUT / "SPAWNER-VERIFICATION.md")
+if self_dismount_gap is not None:
+    shutil.copy2(ROOT / "docs" / "verification-native-self-dismount.md", OUT / "SELF-DISMOUNT-VERIFICATION.md")
 if index["reportingErrata"]:
     shutil.copy2(ROOT / "ci" / "branch-report-erratum.json", OUT / "BRANCH-REPORT-ERRATUM.json")
 production_origin = source.get("productionSource") or component_by_kind["verified-jar"]["source"]
@@ -754,6 +780,10 @@ if spawner_gap is not None:
     lines += ["", "## Native non-op spawner mode boundary", "",
               "The separate spawner-only component uses the original alpha.2 archive and both pinned integrations for one non-op Survival denial and the same player's matched Creative pickup/place control. Earlier spawner and house matrices are reused.",
               "See [the spawner checkpoint](SPAWNER-VERIFICATION.md) and the original native report/captures for the actual result, operator/mode observations, full spawner payload comparison and bounded count scope."]
+if self_dismount_gap is not None:
+    lines += ["", "## Native self-dismount followed by walking", "",
+              "One ordinary normal-size player self-dismounts with the native sneak key, then walks and stops while the former carrier remains still. Server and both native client seat/player identities are recorded on the original alpha.2 archive with both integrations.",
+              "See [the self-dismount checkpoint](SELF-DISMOUNT-VERIFICATION.md) and its original report/captures. This is no Fae or controlled size substitute; prior completed suites are reused."]
 if index["reportingErrata"]:
     lines += ["", "### Original branch report summary erratum", "",
               "The original branch report left `rendered=false` and `realNeoForgeClients=0` at their initial values, although its per-client observations, runtime proofs and four original PNGs record two rendering native clients. This made the first collector job fail; the gameplay job itself passed.",

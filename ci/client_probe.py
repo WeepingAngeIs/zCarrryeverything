@@ -76,6 +76,12 @@ SPAWNER_SCOPE = {
     "faeProfileStatus": "missing-effective-profile-and-unconfirmed-provider-hosting",
 }
 
+SELF_DISMOUNT_SCOPE = {
+    **ROOT_DISCONNECT_SCOPE,
+    "normalSizeSelfDismountOnly": True,
+}
+SELF_DISMOUNT_SCOPE.pop("normalSizeRootDisconnectOnly")
+
 
 def save(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -392,6 +398,10 @@ def capture(report: dict, rcon: Rcon, client: Client, scenario: str, label: str,
         shot.update(SPAWNER_SCOPE)
         shot["productionOrigin"] = report["packagedJar"]["productionOrigin"]
         shot["scope"] = "Original native non-op Survival spawner denial and matched non-op Creative pickup/place in the player's own actual OPAC claim"
+    elif SUITE == "self-dismount-only":
+        shot.update(SELF_DISMOUNT_SCOPE)
+        shot["productionOrigin"] = report["packagedJar"]["productionOrigin"]
+        shot["scope"] = "Original normal-size native self-dismount, walking and key-release stop; both clients and server clear seats and unique players"
     else:
         shot["renderCountMeaning"] = "Unique vanilla pigs submitted to the living-entity renderer in the captured frame; occlusion can hide parts of bodies"
     sidecar = EVIDENCE / Path(shot["file"]).with_suffix(".metadata.json")
@@ -976,9 +986,9 @@ def main() -> int:
         raise SystemExit("Run this Actions harness under xvfb-run; actual rendering is required.")
     if PROFILE not in {"standalone", "ftbTest", "carryonTest", "opacTest", "unyieldingTest"}:
         raise SystemExit("Unknown optional client profile " + PROFILE)
-    if SUITE not in {"carry", "house", "size-only", "branch-only", "handoff-only", "hundred-only", "root-disconnect-only", "spawner-only"}:
+    if SUITE not in {"carry", "house", "size-only", "branch-only", "handoff-only", "hundred-only", "root-disconnect-only", "spawner-only", "self-dismount-only"}:
         raise SystemExit("Unknown rendered client suite " + SUITE)
-    if SUITE in {"size-only", "branch-only", "handoff-only", "hundred-only", "root-disconnect-only", "spawner-only"}:
+    if SUITE in {"size-only", "branch-only", "handoff-only", "hundred-only", "root-disconnect-only", "spawner-only", "self-dismount-only"}:
         require(PROFILE == "unyieldingTest" and bool(os.environ.get("CARRY_PACKAGED_JAR"))
                 and bool(os.environ.get("CARRY_ORIGINAL_JAR_RECEIPT")),
                 "Narrow native testing requires the unchanged original archive and combined pinned profile")
@@ -1036,6 +1046,12 @@ def main() -> int:
         report["notCovered"] = ["unknown modded or generated spawners", "full Cobblemon Unyielding pack", "Fae/Origins",
                                 "previously completed protected/claim-denied spawner, indirect house, carry tree, release, scale, stress and restart suites"]
         report["observationScope"] = "One ordinary player-placed vanilla spawner. The same native non-op player attempts pickup in Survival, then Creative pickup/place inside their own OPAC claim with bypass modes off. Server interaction receipts, authoritative game mode and operator status, custody, bounded world counts and original spawner NBT are recorded."
+    elif SUITE == "self-dismount-only":
+        report.update(SELF_DISMOUNT_SCOPE)
+        report["notCovered"] = ["Fae/Origins or scaled-body stand-in", "full Cobblemon Unyielding pack",
+                                "every intermediate prediction frame", "other seat slots", "audible pop assessment",
+                                "previously completed carry actions, drop, logout, clearance, spawner, house, portal and stress matrices"]
+        report["observationScope"] = "One ordinary head-seated normal-size player uses native sneak to dismount, then native forward input to walk and release to stop. Authoritative unique rider/seat counts, both native clients' tracked seats and unique players, normal poses and movement are checked at settled snapshots. Original production archive is reused."
     save(EVIDENCE / "report.json", report)
     prepared_world()
     environment = os.environ.copy()
@@ -1141,6 +1157,9 @@ def main() -> int:
         elif SUITE == "spawner-only":
             from spawner_client_probe import run_spawner_suite
             run_spawner_suite(rcon, clients[0], clients[1], report)
+        elif SUITE == "self-dismount-only":
+            from self_dismount_client_probe import run_self_dismount_suite
+            run_self_dismount_suite(rcon, clients[0], clients[1], report)
         else:
             run_suite(rcon, clients[0], clients[1], report)
             reused_run = os.environ.get("CARRY_REUSE_100_RUN")

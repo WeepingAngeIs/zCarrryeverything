@@ -420,11 +420,15 @@ public final class RealClientProbe {
             });
             result.add("players", players);
             List<String> trackedPigs = new ArrayList<>();
+            List<String> trackedCarrySeats = new ArrayList<>();
             JsonArray trackedPigBodies = new JsonArray();
             JsonArray trackedHouses = new JsonArray();
             double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY, minZ = Double.POSITIVE_INFINITY;
             double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
             for (Entity entity : minecraft.level.entitiesForRendering()) {
+                if (!entity.isRemoved() && BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString().equals("carryeverything:seat")) {
+                    trackedCarrySeats.add(entity.getStringUUID());
+                }
                 if (entity instanceof HouseBodyEntity body) {
                     JsonObject house = new JsonObject();
                     house.addProperty("id", body.getId());
@@ -453,6 +457,8 @@ public final class RealClientProbe {
                 }
             }
             result.add("trackedHouseBodies", trackedHouses);
+            trackedCarrySeats.sort(String::compareTo);
+            result.add("trackedCarrySeatUuids", JSON.toJsonTree(trackedCarrySeats));
             result.addProperty("trackedHouseBodyCount", trackedHouses.size());
             trackedPigs.sort(String::compareTo);
             result.add("trackedLivingPigUuids", JSON.toJsonTree(trackedPigs));
