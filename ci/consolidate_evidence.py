@@ -26,15 +26,18 @@ runtime_required = source.get("runtimeProofRequired") is True
 size_gap = source.get("sizeGap")
 branch_gap = source.get("branchGap")
 handoff_gap = source.get("handoffGap")
+hundred_gap = source.get("hundredGap")
 SIZE_KIND = "size-visual-evidence"
 BRANCH_KIND = "branch-visual-evidence"
 HANDOFF_KIND = "handoff-visual-evidence"
-NARROW_KINDS = {SIZE_KIND, BRANCH_KIND, HANDOFF_KIND}
+HUNDRED_KIND = "hundred-visual-evidence"
+NARROW_KINDS = {SIZE_KIND, BRANCH_KIND, HANDOFF_KIND, HUNDRED_KIND}
 SIZE_FLAGS = {"actualFaeTested": False, "controlledSizeOnly": True,
               "faeProfileStatus": "missing-effective-profile-and-unconfirmed-provider-hosting"}
 BRANCH_FLAGS = {**SIZE_FLAGS, "controlledSizeOnly": False, "normalSizeBranchOnly": True}
 HANDOFF_FLAGS = {**SIZE_FLAGS, "controlledSizeOnly": False, "normalSizeHandoffOnly": True}
-NARROW_FLAGS = {SIZE_KIND: SIZE_FLAGS, BRANCH_KIND: BRANCH_FLAGS, HANDOFF_KIND: HANDOFF_FLAGS}
+HUNDRED_FLAGS = {**SIZE_FLAGS, "controlledSizeOnly": False, "rendered100Only": True, "is100PlayerTest": False}
+NARROW_FLAGS = {SIZE_KIND: SIZE_FLAGS, BRANCH_KIND: BRANCH_FLAGS, HANDOFF_KIND: HANDOFF_FLAGS, HUNDRED_KIND: HUNDRED_FLAGS}
 
 
 def size_scope_matches(value):
@@ -48,7 +51,13 @@ def branch_scope_matches(value):
             and value.get("faeProfileStatus") == BRANCH_FLAGS["faeProfileStatus"])
 
 
+def hundred_scope_matches(value):
+    return all(value.get(key) == expected for key, expected in HUNDRED_FLAGS.items())
+
+
 def narrow_scope_matches(kind, value):
+    if kind == HUNDRED_KIND:
+        return hundred_scope_matches(value)
     if kind == HANDOFF_KIND:
         return handoff_scope_matches(value)
     return branch_scope_matches(value) if kind == BRANCH_KIND else size_scope_matches(value)
@@ -90,6 +99,10 @@ if handoff_gap is not None and (branch_gap is None or not isinstance(handoff_gap
         or handoff_gap.get("suite") != "handoff-only" or not handoff_scope_matches(handoff_gap)
         or handoff_gap.get("productionArchiveReused") is not True):
     raise SystemExit("The native handoff component must retain its narrow scope and original archive")
+if hundred_gap is not None and (handoff_gap is None or not isinstance(hundred_gap, dict)
+        or hundred_gap.get("suite") != "hundred-only" or not hundred_scope_matches(hundred_gap)
+        or hundred_gap.get("productionArchiveReused") is not True):
+    raise SystemExit("The rendered-100 component must retain its capture-only scope and original archive")
 
 # The repair/packaging run is not the source of every component. Keep the
 # original job identity beside each artifact instead of relabeling its contents.
@@ -283,6 +296,8 @@ for path in sorted(OUT.rglob("*")):
                         **{key: data.get(key) for key in SIZE_FLAGS},
                         "normalSizeBranchOnly": data.get("normalSizeBranchOnly"),
                         "normalSizeHandoffOnly": data.get("normalSizeHandoffOnly"),
+                        "rendered100Only": data.get("rendered100Only"),
+                        "is100PlayerTest": data.get("is100PlayerTest"),
                         "launchMode": data.get("launchMode"),
                         "targetBaseline": data.get("targetBaseline"),
                         "runtimeProofs": data.get("runtimeProofs", []),
@@ -299,7 +314,7 @@ for path in sorted(OUT.rglob("*")):
                          "source": origin_for(relative)})
 
 for job, artifact_kind in (("visual", "visual-evidence"), ("houseVisual", "house-visual-evidence"),
-                           ("sizeVisual", SIZE_KIND), ("branchVisual", BRANCH_KIND), ("handoffVisual", HANDOFF_KIND)):
+                           ("sizeVisual", SIZE_KIND), ("branchVisual", BRANCH_KIND), ("handoffVisual", HANDOFF_KIND), ("hundredVisual", HUNDRED_KIND)):
     if source["jobs"].get(job) != "success":
         continue
     expected = component_path(artifact_kind, "client-evidence/report.json")
@@ -366,6 +381,10 @@ for report in reports:
         if (handoff_gap is None or report["suite"] != "handoff-only" or report["profile"] != "unyieldingTest"
                 or not handoff_scope_matches(report)):
             errors.append("The handoff report must identify only the normal-size handoff and missing Fae coverage: " + report["file"])
+    if origin["kind"] == HUNDRED_KIND:
+        if (hundred_gap is None or report["suite"] != "hundred-only" or report["profile"] != "unyieldingTest"
+                or not hundred_scope_matches(report)):
+            errors.append("The rendered-100 report must identify one mob capture, two clients and the original archive: " + report["file"])
     if not report["rendered"]:
         continue
     if origin["job"]["conclusion"] == "success" and report["status"] != "passed":
@@ -554,6 +573,7 @@ index = {"commit": commit, "runId": run, "runUrl": base + "/actions/runs/" + run
          "sizeGap": size_gap,
          "branchGap": branch_gap,
          "handoffGap": handoff_gap,
+         "hundredGap": hundred_gap,
          "jobs": source["jobs"],
          "captures": captures, "reports": reports, "binaries": binaries,
          "reportingErrata": [report["reportingErratum"] for report in reports if "reportingErratum" in report],
@@ -589,6 +609,10 @@ if handoff_gap is not None:
     index["boundaries"] += [
         "The handoff-only component uses two normal-size real players and the same single vanilla pig. A seated receiver accepts and returns the mob through ordinary release and glove pickup; attempts to take an already-held mob must retain its existing carrier. This is not a three-player or player-as-payload handoff.",
         "Existing core carry, branch/reconnect, controlled scale, house, integration and stress results are reused at their original identities. Actual Fae coverage remains unavailable. Handoff observations cover completed server ticks and settled native client states, with 0.002-block server contact tolerance and no audible pop assessment."]
+if hundred_gap is not None:
+    index["boundaries"] += [
+        "The hundred-only component adds one matched-alpha.2 four-comb branching frame: 100 live vanilla pig riders, 100 seats, 100 graph edges, and two connected clients. Before/after server UUID sets match the actual observer tracking and captured-frame renderer submissions. Partial body occlusion remains possible.",
+        "The original alpha.1 branching captures and alpha.2 headless stress keep their own identities. No headless stress, performance interval, Fae or smaller gameplay suite is replayed for this capture."]
 (OUT / "EVIDENCE-INDEX.json").write_text(json.dumps(index, indent=2) + "\n")
 shutil.copy2(ROOT / "docs" / "profiling-scope.md", OUT / "PROFILING-AND-VISUAL-REVIEW.md")
 checkpoint = ROOT / "docs" / ("verification-" + evidence_run + ".md")
@@ -612,6 +636,8 @@ if handoff_gap is not None:
     handoff_checkpoint = handoff_checkpoint.replace(
         "](verification-native-branch.md)", "](BRANCH-VERIFICATION.md)")
     (OUT / "HANDOFF-VERIFICATION.md").write_text(handoff_checkpoint, encoding="utf-8")
+if hundred_gap is not None:
+    shutil.copy2(ROOT / "docs" / "verification-rendered-100.md", OUT / "RENDERED-100-VERIFICATION.md")
 if index["reportingErrata"]:
     shutil.copy2(ROOT / "ci" / "branch-report-erratum.json", OUT / "BRANCH-REPORT-ERRATUM.json")
 production_origin = source.get("productionSource") or component_by_kind["verified-jar"]["source"]
@@ -648,6 +674,10 @@ if handoff_gap is not None:
     lines += ["", "## Native seated mob handoff", "",
               "This handoff-only component adds one independent two-client mob exchange with an anchored seated receiver, guarded pickup before release, and ordinary drop/pickup in both directions. Existing gameplay suites are not replayed.",
               "See [the handoff checkpoint](HANDOFF-VERIFICATION.md) and its original report/captures for the actual result. No actual Fae, three-player or player-as-payload handoff pass is claimed."]
+if hundred_gap is not None:
+    lines += ["", "## Exact-alpha.2 rendered 100-pig frame", "",
+              "The separately identified hundred-only component uses the original alpha.2 production archive with both pinned integrations. It matches the original frame to authoritative unique rider, seat and edge counts, with two actual native clients.",
+              "See [the rendered-100 checkpoint](RENDERED-100-VERIFICATION.md) and the raw report for the observed outcome. This is not 100 connected players, a new headless profile or a Fae pass."]
 if index["reportingErrata"]:
     lines += ["", "### Original branch report summary erratum", "",
               "The original branch report left `rendered=false` and `realNeoForgeClients=0` at their initial values, although its per-client observations, runtime proofs and four original PNGs record two rendering native clients. This made the first collector job fail; the gameplay job itself passed.",

@@ -55,6 +55,13 @@ HANDOFF_SCOPE = {
     "faeProfileStatus": "missing-effective-profile-and-unconfirmed-provider-hosting",
     "scaleMechanism": "Unmodified vanilla player base and effective scale 1.0; no Origins provider loaded",
 }
+HUNDRED_SCOPE = {
+    "actualFaeTested": False,
+    "controlledSizeOnly": False,
+    "rendered100Only": True,
+    "is100PlayerTest": False,
+    "faeProfileStatus": "missing-effective-profile-and-unconfirmed-provider-hosting",
+}
 
 
 def save(path: Path, data: Any) -> None:
@@ -359,6 +366,11 @@ def capture(report: dict, rcon: Rcon, client: Client, scenario: str, label: str,
         shot.update(HANDOFF_SCOPE)
         shot["productionOrigin"] = report["packagedJar"]["productionOrigin"]
         shot["scope"] = "Original native normal-size seated mob handoff between two real clients; actual Fae remains untested"
+    elif SUITE == "hundred-only":
+        shot.update(HUNDRED_SCOPE)
+        shot["productionOrigin"] = report["packagedJar"]["productionOrigin"]
+        shot["scope"] = "Original exact-alpha.2 100-pig branching capture; two connected clients, no new stress profile or Fae test"
+        shot["renderCountMeaning"] = "Unique vanilla pigs submitted to the actual living-entity renderer in the captured framebuffer; occlusion can hide parts of bodies"
     else:
         shot["renderCountMeaning"] = "Unique vanilla pigs submitted to the living-entity renderer in the captured frame; occlusion can hide parts of bodies"
     sidecar = EVIDENCE / Path(shot["file"]).with_suffix(".metadata.json")
@@ -943,9 +955,9 @@ def main() -> int:
         raise SystemExit("Run this Actions harness under xvfb-run; actual rendering is required.")
     if PROFILE not in {"standalone", "ftbTest", "carryonTest", "opacTest", "unyieldingTest"}:
         raise SystemExit("Unknown optional client profile " + PROFILE)
-    if SUITE not in {"carry", "house", "size-only", "branch-only", "handoff-only"}:
+    if SUITE not in {"carry", "house", "size-only", "branch-only", "handoff-only", "hundred-only"}:
         raise SystemExit("Unknown rendered client suite " + SUITE)
-    if SUITE in {"size-only", "branch-only", "handoff-only"}:
+    if SUITE in {"size-only", "branch-only", "handoff-only", "hundred-only"}:
         require(PROFILE == "unyieldingTest" and bool(os.environ.get("CARRY_PACKAGED_JAR"))
                 and bool(os.environ.get("CARRY_ORIGINAL_JAR_RECEIPT")),
                 "Narrow native testing requires the unchanged original archive and combined pinned profile")
@@ -986,6 +998,12 @@ def main() -> int:
                                 "three-player or player-as-payload handoffs", "every intermediate client prediction frame",
                                 "audible pop assessment", "previously completed core, branch/reconnect, scale, claims, house and stress suites"]
         report["observationScope"] = "Two real normal-size players and one vanilla pig; completed server Post ticks use 0.002-block contact tolerance, both native clients are checked at settled observations. No direct reparenting or seeded carry graph."
+    elif SUITE == "hundred-only":
+        report.update(HUNDRED_SCOPE)
+        report["notCovered"] = ["100 connected players", "AI or pathfinding load", "new headless stress or performance profile",
+                                "Fae/Origins", "full Cobblemon Unyielding pack", "every body unobscured in the image",
+                                "previously completed smaller-tree, clearance, dismount, handoff, house, portal or claim suites"]
+        report["observationScope"] = "One original rendered frame of the existing four-comb 100-pig fixture. Graph and independent live seat/rider UUID sets bracket the capture and match the observer's tracked riders, vehicles and submitted render UUIDs."
     save(EVIDENCE / "report.json", report)
     prepared_world()
     environment = os.environ.copy()
@@ -1082,6 +1100,9 @@ def main() -> int:
         elif SUITE == "handoff-only":
             from handoff_client_probe import run_handoff_suite
             run_handoff_suite(rcon, clients[0], clients[1], report)
+        elif SUITE == "hundred-only":
+            from hundred_client_probe import run_hundred_suite
+            run_hundred_suite(rcon, clients[0], clients[1], report)
         else:
             run_suite(rcon, clients[0], clients[1], report)
             reused_run = os.environ.get("CARRY_REUSE_100_RUN")
