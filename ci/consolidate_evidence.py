@@ -27,17 +27,21 @@ size_gap = source.get("sizeGap")
 branch_gap = source.get("branchGap")
 handoff_gap = source.get("handoffGap")
 hundred_gap = source.get("hundredGap")
+root_disconnect_gap = source.get("rootDisconnectGap")
 SIZE_KIND = "size-visual-evidence"
 BRANCH_KIND = "branch-visual-evidence"
 HANDOFF_KIND = "handoff-visual-evidence"
 HUNDRED_KIND = "hundred-visual-evidence"
-NARROW_KINDS = {SIZE_KIND, BRANCH_KIND, HANDOFF_KIND, HUNDRED_KIND}
+ROOT_DISCONNECT_KIND = "root-disconnect-visual-evidence"
+NARROW_KINDS = {SIZE_KIND, BRANCH_KIND, HANDOFF_KIND, HUNDRED_KIND, ROOT_DISCONNECT_KIND}
 SIZE_FLAGS = {"actualFaeTested": False, "controlledSizeOnly": True,
               "faeProfileStatus": "missing-effective-profile-and-unconfirmed-provider-hosting"}
 BRANCH_FLAGS = {**SIZE_FLAGS, "controlledSizeOnly": False, "normalSizeBranchOnly": True}
 HANDOFF_FLAGS = {**SIZE_FLAGS, "controlledSizeOnly": False, "normalSizeHandoffOnly": True}
 HUNDRED_FLAGS = {**SIZE_FLAGS, "controlledSizeOnly": False, "rendered100Only": True, "is100PlayerTest": False}
-NARROW_FLAGS = {SIZE_KIND: SIZE_FLAGS, BRANCH_KIND: BRANCH_FLAGS, HANDOFF_KIND: HANDOFF_FLAGS, HUNDRED_KIND: HUNDRED_FLAGS}
+ROOT_DISCONNECT_FLAGS = {**SIZE_FLAGS, "controlledSizeOnly": False, "normalSizeRootDisconnectOnly": True}
+NARROW_FLAGS = {SIZE_KIND: SIZE_FLAGS, BRANCH_KIND: BRANCH_FLAGS, HANDOFF_KIND: HANDOFF_FLAGS,
+                HUNDRED_KIND: HUNDRED_FLAGS, ROOT_DISCONNECT_KIND: ROOT_DISCONNECT_FLAGS}
 
 
 def size_scope_matches(value):
@@ -56,6 +60,8 @@ def hundred_scope_matches(value):
 
 
 def narrow_scope_matches(kind, value):
+    if kind == ROOT_DISCONNECT_KIND:
+        return root_disconnect_scope_matches(value)
     if kind == HUNDRED_KIND:
         return hundred_scope_matches(value)
     if kind == HANDOFF_KIND:
@@ -67,6 +73,10 @@ def handoff_scope_matches(value):
     return (value.get("actualFaeTested") is False and value.get("controlledSizeOnly") is False
             and value.get("normalSizeHandoffOnly") is True
             and value.get("faeProfileStatus") == HANDOFF_FLAGS["faeProfileStatus"])
+
+
+def root_disconnect_scope_matches(value):
+    return all(value.get(key) == expected for key, expected in ROOT_DISCONNECT_FLAGS.items())
 
 
 base = "https://github.com/WeepingAngeIs/zCarrryeverything"
@@ -103,6 +113,10 @@ if hundred_gap is not None and (handoff_gap is None or not isinstance(hundred_ga
         or hundred_gap.get("suite") != "hundred-only" or not hundred_scope_matches(hundred_gap)
         or hundred_gap.get("productionArchiveReused") is not True):
     raise SystemExit("The rendered-100 component must retain its capture-only scope and original archive")
+if root_disconnect_gap is not None and (hundred_gap is None or not isinstance(root_disconnect_gap, dict)
+        or root_disconnect_gap.get("suite") != "root-disconnect-only" or not root_disconnect_scope_matches(root_disconnect_gap)
+        or root_disconnect_gap.get("productionArchiveReused") is not True):
+    raise SystemExit("The root-disconnect component must retain its single native case and original archive")
 
 # The repair/packaging run is not the source of every component. Keep the
 # original job identity beside each artifact instead of relabeling its contents.
@@ -298,6 +312,7 @@ for path in sorted(OUT.rglob("*")):
                         "normalSizeHandoffOnly": data.get("normalSizeHandoffOnly"),
                         "rendered100Only": data.get("rendered100Only"),
                         "is100PlayerTest": data.get("is100PlayerTest"),
+                        "normalSizeRootDisconnectOnly": data.get("normalSizeRootDisconnectOnly"),
                         "launchMode": data.get("launchMode"),
                         "targetBaseline": data.get("targetBaseline"),
                         "runtimeProofs": data.get("runtimeProofs", []),
@@ -314,7 +329,8 @@ for path in sorted(OUT.rglob("*")):
                          "source": origin_for(relative)})
 
 for job, artifact_kind in (("visual", "visual-evidence"), ("houseVisual", "house-visual-evidence"),
-                           ("sizeVisual", SIZE_KIND), ("branchVisual", BRANCH_KIND), ("handoffVisual", HANDOFF_KIND), ("hundredVisual", HUNDRED_KIND)):
+                           ("sizeVisual", SIZE_KIND), ("branchVisual", BRANCH_KIND), ("handoffVisual", HANDOFF_KIND),
+                           ("hundredVisual", HUNDRED_KIND), ("rootDisconnectVisual", ROOT_DISCONNECT_KIND)):
     if source["jobs"].get(job) != "success":
         continue
     expected = component_path(artifact_kind, "client-evidence/report.json")
@@ -385,6 +401,10 @@ for report in reports:
         if (hundred_gap is None or report["suite"] != "hundred-only" or report["profile"] != "unyieldingTest"
                 or not hundred_scope_matches(report)):
             errors.append("The rendered-100 report must identify one mob capture, two clients and the original archive: " + report["file"])
+    if origin["kind"] == ROOT_DISCONNECT_KIND:
+        if (root_disconnect_gap is None or report["suite"] != "root-disconnect-only" or report["profile"] != "unyieldingTest"
+                or not root_disconnect_scope_matches(report)):
+            errors.append("The root-disconnect report must identify its single native case and missing Fae scope: " + report["file"])
     if not report["rendered"]:
         continue
     if origin["job"]["conclusion"] == "success" and report["status"] != "passed":
@@ -574,6 +594,7 @@ index = {"commit": commit, "runId": run, "runUrl": base + "/actions/runs/" + run
          "branchGap": branch_gap,
          "handoffGap": handoff_gap,
          "hundredGap": hundred_gap,
+         "rootDisconnectGap": root_disconnect_gap,
          "jobs": source["jobs"],
          "captures": captures, "reports": reports, "binaries": binaries,
          "reportingErrata": [report["reportingErratum"] for report in reports if "reportingErratum" in report],
@@ -613,6 +634,10 @@ if hundred_gap is not None:
     index["boundaries"] += [
         "The hundred-only component adds one matched-alpha.2 four-comb branching frame: 100 live vanilla pig riders, 100 seats, 100 graph edges, and two connected clients. Before/after server UUID sets match the actual observer tracking and captured-frame renderer submissions. Partial body occlusion remains possible.",
         "The original alpha.1 branching captures and alpha.2 headless stress keep their own identities. No headless stress, performance interval, Fae or smaller gameplay suite is replayed for this capture."]
+if root_disconnect_gap is not None:
+    index["boundaries"] += [
+        "The root-disconnect-only component reuses the approved two-player/two-pig fixture. The native root disconnects and reconnects; the player passenger remains continuously connected, returns to safe ground and walks with native input. Every carry relationship is created through native glove interactions.",
+        "This is normal connection close and reconnect, not a timeout, process crash, audio assessment or Fae pass. Original drop, self-dismount, middle logout, clearance, handoff, scale, house, integration and stress evidence is reused without replaying those cases."]
 (OUT / "EVIDENCE-INDEX.json").write_text(json.dumps(index, indent=2) + "\n")
 shutil.copy2(ROOT / "docs" / "profiling-scope.md", OUT / "PROFILING-AND-VISUAL-REVIEW.md")
 checkpoint = ROOT / "docs" / ("verification-" + evidence_run + ".md")
@@ -638,6 +663,8 @@ if handoff_gap is not None:
     (OUT / "HANDOFF-VERIFICATION.md").write_text(handoff_checkpoint, encoding="utf-8")
 if hundred_gap is not None:
     shutil.copy2(ROOT / "docs" / "verification-rendered-100.md", OUT / "RENDERED-100-VERIFICATION.md")
+if root_disconnect_gap is not None:
+    shutil.copy2(ROOT / "docs" / "verification-native-root-disconnect.md", OUT / "ROOT-DISCONNECT-VERIFICATION.md")
 if index["reportingErrata"]:
     shutil.copy2(ROOT / "ci" / "branch-report-erratum.json", OUT / "BRANCH-REPORT-ERRATUM.json")
 production_origin = source.get("productionSource") or component_by_kind["verified-jar"]["source"]
@@ -678,6 +705,10 @@ if hundred_gap is not None:
     lines += ["", "## Exact-alpha.2 rendered 100-pig frame", "",
               "The separately identified hundred-only component uses the original alpha.2 production archive with both pinned integrations. It matches the original frame to authoritative unique rider, seat and edge counts, with two actual native clients.",
               "See [the rendered-100 checkpoint](RENDERED-100-VERIFICATION.md) and the raw report for the observed outcome. This is not 100 connected players, a new headless profile or a Fae pass."]
+if root_disconnect_gap is not None:
+    lines += ["", "## Native root-carrier disconnect", "",
+              "This separate root-disconnect-only component uses the original production archive with both pinned integrations. It checks the continuously connected passenger's safe grounding and native walking, then the root's native reconnect and independent walking with no stale seats.",
+              "See [the root-disconnect checkpoint](ROOT-DISCONNECT-VERIFICATION.md) and its original report/captures for the actual result. This is one ordinary disconnect case, not an actual Fae or abrupt-failure pass."]
 if index["reportingErrata"]:
     lines += ["", "### Original branch report summary erratum", "",
               "The original branch report left `rendered=false` and `realNeoForgeClients=0` at their initial values, although its per-client observations, runtime proofs and four original PNGs record two rendering native clients. This made the first collector job fail; the gameplay job itself passed.",

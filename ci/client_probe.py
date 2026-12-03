@@ -62,6 +62,13 @@ HUNDRED_SCOPE = {
     "is100PlayerTest": False,
     "faeProfileStatus": "missing-effective-profile-and-unconfirmed-provider-hosting",
 }
+ROOT_DISCONNECT_SCOPE = {
+    "actualFaeTested": False,
+    "controlledSizeOnly": False,
+    "normalSizeRootDisconnectOnly": True,
+    "faeProfileStatus": "missing-effective-profile-and-unconfirmed-provider-hosting",
+    "scaleMechanism": "Unmodified vanilla player base and effective scale 1.0; no Origins provider loaded",
+}
 
 
 def save(path: Path, data: Any) -> None:
@@ -371,6 +378,10 @@ def capture(report: dict, rcon: Rcon, client: Client, scenario: str, label: str,
         shot["productionOrigin"] = report["packagedJar"]["productionOrigin"]
         shot["scope"] = "Original exact-alpha.2 100-pig branching capture; two connected clients, no new stress profile or Fae test"
         shot["renderCountMeaning"] = "Unique vanilla pigs submitted to the actual living-entity renderer in the captured framebuffer; occlusion can hide parts of bodies"
+    elif SUITE == "root-disconnect-only":
+        shot.update(ROOT_DISCONNECT_SCOPE)
+        shot["productionOrigin"] = report["packagedJar"]["productionOrigin"]
+        shot["scope"] = "Original native root-carrier disconnect/reconnect with a continuously connected player passenger; actual Fae remains untested"
     else:
         shot["renderCountMeaning"] = "Unique vanilla pigs submitted to the living-entity renderer in the captured frame; occlusion can hide parts of bodies"
     sidecar = EVIDENCE / Path(shot["file"]).with_suffix(".metadata.json")
@@ -955,9 +966,9 @@ def main() -> int:
         raise SystemExit("Run this Actions harness under xvfb-run; actual rendering is required.")
     if PROFILE not in {"standalone", "ftbTest", "carryonTest", "opacTest", "unyieldingTest"}:
         raise SystemExit("Unknown optional client profile " + PROFILE)
-    if SUITE not in {"carry", "house", "size-only", "branch-only", "handoff-only", "hundred-only"}:
+    if SUITE not in {"carry", "house", "size-only", "branch-only", "handoff-only", "hundred-only", "root-disconnect-only"}:
         raise SystemExit("Unknown rendered client suite " + SUITE)
-    if SUITE in {"size-only", "branch-only", "handoff-only", "hundred-only"}:
+    if SUITE in {"size-only", "branch-only", "handoff-only", "hundred-only", "root-disconnect-only"}:
         require(PROFILE == "unyieldingTest" and bool(os.environ.get("CARRY_PACKAGED_JAR"))
                 and bool(os.environ.get("CARRY_ORIGINAL_JAR_RECEIPT")),
                 "Narrow native testing requires the unchanged original archive and combined pinned profile")
@@ -1004,6 +1015,12 @@ def main() -> int:
                                 "Fae/Origins", "full Cobblemon Unyielding pack", "every body unobscured in the image",
                                 "previously completed smaller-tree, clearance, dismount, handoff, house, portal or claim suites"]
         report["observationScope"] = "One original rendered frame of the existing four-comb 100-pig fixture. Graph and independent live seat/rider UUID sets bracket the capture and match the observer's tracked riders, vehicles and submitted render UUIDs."
+    elif SUITE == "root-disconnect-only":
+        report.update(ROOT_DISCONNECT_SCOPE)
+        report["notCovered"] = ["actual Fae/Origins provider or effective profile", "full Cobblemon Unyielding pack",
+                                "network timeout or abrupt process failure", "every intermediate client prediction frame",
+                                "audible pop assessment", "previously completed drop, self-dismount, middle logout, clearance, handoff, scale, claims, house and stress suites"]
+        report["observationScope"] = "One normal native root disconnect/reconnect on the existing approved two-player/two-pig fixture. The passenger stays connected and walks on safe ground. Completed server Post ticks use 0.002-block contact tolerance; native states and original captures are checked at settled observations."
     save(EVIDENCE / "report.json", report)
     prepared_world()
     environment = os.environ.copy()
@@ -1103,6 +1120,9 @@ def main() -> int:
         elif SUITE == "hundred-only":
             from hundred_client_probe import run_hundred_suite
             run_hundred_suite(rcon, clients[0], clients[1], report)
+        elif SUITE == "root-disconnect-only":
+            from root_disconnect_client_probe import run_root_disconnect_suite
+            run_root_disconnect_suite(rcon, clients[0], clients[1], report)
         else:
             run_suite(rcon, clients[0], clients[1], report)
             reused_run = os.environ.get("CARRY_REUSE_100_RUN")
