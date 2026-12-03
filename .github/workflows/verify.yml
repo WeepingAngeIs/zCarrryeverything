@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   verify:
-    if: ${{ !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[opac-recheck]') && !contains(github.event.head_commit.message, '[size-gap]') && !contains(github.event.head_commit.message, '[branch-gap]') && !contains(github.event.head_commit.message, '[handoff-gap]') && !contains(github.event.head_commit.message, '[rendered100-gap]') && !contains(github.event.head_commit.message, '[root-disconnect-gap]') && !contains(github.event.head_commit.message, '[spawner-gap]') && !contains(github.event.head_commit.message, '[self-dismount-gap]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[opac-recheck]') && !contains(github.event.head_commit.message, '[size-gap]') && !contains(github.event.head_commit.message, '[branch-gap]') && !contains(github.event.head_commit.message, '[handoff-gap]') && !contains(github.event.head_commit.message, '[rendered100-gap]') && !contains(github.event.head_commit.message, '[root-disconnect-gap]') && !contains(github.event.head_commit.message, '[spawner-gap]') && !contains(github.event.head_commit.message, '[self-dismount-gap]') && !contains(github.event.head_commit.message, '[cap-release-gap]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -93,7 +93,7 @@ jobs:
             build/evidence/SHA256SUMS.txt
             build/evidence/provenance.json
   rendered_clients:
-    if: ${{ !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[opac-recheck]') && !contains(github.event.head_commit.message, '[size-gap]') && !contains(github.event.head_commit.message, '[branch-gap]') && !contains(github.event.head_commit.message, '[handoff-gap]') && !contains(github.event.head_commit.message, '[rendered100-gap]') && !contains(github.event.head_commit.message, '[root-disconnect-gap]') && !contains(github.event.head_commit.message, '[spawner-gap]') && !contains(github.event.head_commit.message, '[self-dismount-gap]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[opac-recheck]') && !contains(github.event.head_commit.message, '[size-gap]') && !contains(github.event.head_commit.message, '[branch-gap]') && !contains(github.event.head_commit.message, '[handoff-gap]') && !contains(github.event.head_commit.message, '[rendered100-gap]') && !contains(github.event.head_commit.message, '[root-disconnect-gap]') && !contains(github.event.head_commit.message, '[spawner-gap]') && !contains(github.event.head_commit.message, '[self-dismount-gap]') && !contains(github.event.head_commit.message, '[cap-release-gap]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -133,7 +133,7 @@ jobs:
             build/client-probe-a/logs/
             build/client-probe-b/logs/
   rendered_houses:
-    if: ${{ !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[opac-recheck]') && !contains(github.event.head_commit.message, '[size-gap]') && !contains(github.event.head_commit.message, '[branch-gap]') && !contains(github.event.head_commit.message, '[handoff-gap]') && !contains(github.event.head_commit.message, '[rendered100-gap]') && !contains(github.event.head_commit.message, '[root-disconnect-gap]') && !contains(github.event.head_commit.message, '[spawner-gap]') && !contains(github.event.head_commit.message, '[self-dismount-gap]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[opac-recheck]') && !contains(github.event.head_commit.message, '[size-gap]') && !contains(github.event.head_commit.message, '[branch-gap]') && !contains(github.event.head_commit.message, '[handoff-gap]') && !contains(github.event.head_commit.message, '[rendered100-gap]') && !contains(github.event.head_commit.message, '[root-disconnect-gap]') && !contains(github.event.head_commit.message, '[spawner-gap]') && !contains(github.event.head_commit.message, '[self-dismount-gap]') && !contains(github.event.head_commit.message, '[cap-release-gap]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -174,7 +174,7 @@ jobs:
             build/client-probe-a/logs/
             build/client-probe-b/logs/
   rendered_size:
-    if: ${{ contains(github.event.head_commit.message, '[size-gap]') && !contains(github.event.head_commit.message, '[branch-gap]') && !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[handoff-gap]') && !contains(github.event.head_commit.message, '[rendered100-gap]') && !contains(github.event.head_commit.message, '[root-disconnect-gap]') && !contains(github.event.head_commit.message, '[spawner-gap]') && !contains(github.event.head_commit.message, '[self-dismount-gap]') }}
+    if: ${{ contains(github.event.head_commit.message, '[size-gap]') && !contains(github.event.head_commit.message, '[branch-gap]') && !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[handoff-gap]') && !contains(github.event.head_commit.message, '[rendered100-gap]') && !contains(github.event.head_commit.message, '[root-disconnect-gap]') && !contains(github.event.head_commit.message, '[spawner-gap]') && !contains(github.event.head_commit.message, '[self-dismount-gap]') && !contains(github.event.head_commit.message, '[cap-release-gap]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -220,7 +220,7 @@ jobs:
             build/client-probe-a/logs/
             build/client-probe-b/logs/
   rendered_branch:
-    if: ${{ contains(github.event.head_commit.message, '[branch-gap]') && !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[handoff-gap]') && !contains(github.event.head_commit.message, '[rendered100-gap]') && !contains(github.event.head_commit.message, '[root-disconnect-gap]') && !contains(github.event.head_commit.message, '[spawner-gap]') && !contains(github.event.head_commit.message, '[self-dismount-gap]') }}
+    if: ${{ contains(github.event.head_commit.message, '[branch-gap]') && !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[handoff-gap]') && !contains(github.event.head_commit.message, '[rendered100-gap]') && !contains(github.event.head_commit.message, '[root-disconnect-gap]') && !contains(github.event.head_commit.message, '[spawner-gap]') && !contains(github.event.head_commit.message, '[self-dismount-gap]') && !contains(github.event.head_commit.message, '[cap-release-gap]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -266,7 +266,7 @@ jobs:
             build/client-probe-a/logs/
             build/client-probe-b/logs/
   rendered_handoff:
-    if: ${{ contains(github.event.head_commit.message, '[handoff-gap]') && !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[rendered100-gap]') && !contains(github.event.head_commit.message, '[root-disconnect-gap]') && !contains(github.event.head_commit.message, '[spawner-gap]') && !contains(github.event.head_commit.message, '[self-dismount-gap]') }}
+    if: ${{ contains(github.event.head_commit.message, '[handoff-gap]') && !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[rendered100-gap]') && !contains(github.event.head_commit.message, '[root-disconnect-gap]') && !contains(github.event.head_commit.message, '[spawner-gap]') && !contains(github.event.head_commit.message, '[self-dismount-gap]') && !contains(github.event.head_commit.message, '[cap-release-gap]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -312,7 +312,7 @@ jobs:
             build/client-probe-a/logs/
             build/client-probe-b/logs/
   rendered_hundred:
-    if: ${{ contains(github.event.head_commit.message, '[rendered100-gap]') && !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[root-disconnect-gap]') && !contains(github.event.head_commit.message, '[spawner-gap]') && !contains(github.event.head_commit.message, '[self-dismount-gap]') }}
+    if: ${{ contains(github.event.head_commit.message, '[rendered100-gap]') && !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[root-disconnect-gap]') && !contains(github.event.head_commit.message, '[spawner-gap]') && !contains(github.event.head_commit.message, '[self-dismount-gap]') && !contains(github.event.head_commit.message, '[cap-release-gap]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -358,7 +358,7 @@ jobs:
             build/client-probe-a/logs/
             build/client-probe-b/logs/
   rendered_root_disconnect:
-    if: ${{ contains(github.event.head_commit.message, '[root-disconnect-gap]') && !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[spawner-gap]') && !contains(github.event.head_commit.message, '[self-dismount-gap]') }}
+    if: ${{ contains(github.event.head_commit.message, '[root-disconnect-gap]') && !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[spawner-gap]') && !contains(github.event.head_commit.message, '[self-dismount-gap]') && !contains(github.event.head_commit.message, '[cap-release-gap]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -404,7 +404,7 @@ jobs:
             build/client-probe-a/logs/
             build/client-probe-b/logs/
   rendered_spawner:
-    if: ${{ contains(github.event.head_commit.message, '[spawner-gap]') && !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[self-dismount-gap]') }}
+    if: ${{ contains(github.event.head_commit.message, '[spawner-gap]') && !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[self-dismount-gap]') && !contains(github.event.head_commit.message, '[cap-release-gap]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -450,7 +450,7 @@ jobs:
             build/client-probe-a/logs/
             build/client-probe-b/logs/
   rendered_self_dismount:
-    if: ${{ contains(github.event.head_commit.message, '[self-dismount-gap]') && !contains(github.event.head_commit.message, '[evidence-only]') }}
+    if: ${{ contains(github.event.head_commit.message, '[self-dismount-gap]') && !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[cap-release-gap]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -495,8 +495,54 @@ jobs:
             build/client-probe-server/logs/
             build/client-probe-a/logs/
             build/client-probe-b/logs/
+  rendered_cap_release:
+    if: ${{ contains(github.event.head_commit.message, '[cap-release-gap]') && !contains(github.event.head_commit.message, '[evidence-only]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Use the exact live Java patch on the hosted runner
+        run: python3 ci/setup_java.py
+      - name: Download and verify the original delivered production JAR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await require('./ci/download_original_jar.js')({ github, context, core });
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Prepare software-rendered client display
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 mesa-utils libasound2t64
+      - name: Native documented 100-rider cap denial and clean full release
+        env:
+          LIBGL_ALWAYS_SOFTWARE: 'true'
+          GALLIUM_DRIVER: llvmpipe
+          ALSOFT_DRIVERS: 'null'
+          CARRY_CLIENT_PROFILE: unyieldingTest
+          CARRY_CLIENT_SUITE: cap-release-only
+        run: xvfb-run -a -s '-screen 0 1600x900x24' python3 ci/client_probe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: carryeverything-cap-release-visual-evidence-${{ github.run_id }}
+          if-no-files-found: error
+          path: |
+            build/client-evidence/
+            build/environment/
+            build/runtime-proofs/
+            build/original-jar-receipt.json
+            build/client-probe-server/runtime-proof.json
+            build/client-probe-a/runtime-proof.json
+            build/client-probe-b/runtime-proof.json
+            build/client-probe-server/logs/
+            build/client-probe-a/logs/
+            build/client-probe-b/logs/
   compatibility:
-    if: ${{ !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[size-gap]') && !contains(github.event.head_commit.message, '[branch-gap]') && !contains(github.event.head_commit.message, '[handoff-gap]') && !contains(github.event.head_commit.message, '[rendered100-gap]') && !contains(github.event.head_commit.message, '[root-disconnect-gap]') && !contains(github.event.head_commit.message, '[spawner-gap]') && !contains(github.event.head_commit.message, '[self-dismount-gap]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[evidence-only]') && !contains(github.event.head_commit.message, '[size-gap]') && !contains(github.event.head_commit.message, '[branch-gap]') && !contains(github.event.head_commit.message, '[handoff-gap]') && !contains(github.event.head_commit.message, '[rendered100-gap]') && !contains(github.event.head_commit.message, '[root-disconnect-gap]') && !contains(github.event.head_commit.message, '[spawner-gap]') && !contains(github.event.head_commit.message, '[self-dismount-gap]') && !contains(github.event.head_commit.message, '[cap-release-gap]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -545,7 +591,7 @@ jobs:
             build/gametest-server/runtime-proof.json
             build/network-server/runtime-proof.json
   evidence_batch:
-    needs: [verify, rendered_clients, rendered_houses, rendered_size, rendered_branch, rendered_handoff, rendered_hundred, rendered_root_disconnect, rendered_spawner, rendered_self_dismount, compatibility]
+    needs: [verify, rendered_clients, rendered_houses, rendered_size, rendered_branch, rendered_handoff, rendered_hundred, rendered_root_disconnect, rendered_spawner, rendered_self_dismount, rendered_cap_release, compatibility]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -560,13 +606,14 @@ jobs:
         env:
           CARRY_EVIDENCE_ONLY: ${{ contains(github.event.head_commit.message, '[evidence-only]') }}
           CARRY_OPAC_RECHECK: ${{ contains(github.event.head_commit.message, '[opac-recheck]') }}
-          CARRY_SIZE_GAP: ${{ contains(github.event.head_commit.message, '[size-gap]') || contains(github.event.head_commit.message, '[branch-gap]') || contains(github.event.head_commit.message, '[handoff-gap]') || contains(github.event.head_commit.message, '[rendered100-gap]') || contains(github.event.head_commit.message, '[root-disconnect-gap]') || contains(github.event.head_commit.message, '[spawner-gap]') || contains(github.event.head_commit.message, '[self-dismount-gap]') }}
-          CARRY_BRANCH_GAP: ${{ contains(github.event.head_commit.message, '[branch-gap]') || contains(github.event.head_commit.message, '[handoff-gap]') || contains(github.event.head_commit.message, '[rendered100-gap]') || contains(github.event.head_commit.message, '[root-disconnect-gap]') || contains(github.event.head_commit.message, '[spawner-gap]') || contains(github.event.head_commit.message, '[self-dismount-gap]') }}
-          CARRY_HANDOFF_GAP: ${{ contains(github.event.head_commit.message, '[handoff-gap]') || contains(github.event.head_commit.message, '[rendered100-gap]') || contains(github.event.head_commit.message, '[root-disconnect-gap]') || contains(github.event.head_commit.message, '[spawner-gap]') || contains(github.event.head_commit.message, '[self-dismount-gap]') }}
-          CARRY_HUNDRED_GAP: ${{ contains(github.event.head_commit.message, '[rendered100-gap]') || contains(github.event.head_commit.message, '[root-disconnect-gap]') || contains(github.event.head_commit.message, '[spawner-gap]') || contains(github.event.head_commit.message, '[self-dismount-gap]') }}
-          CARRY_ROOT_DISCONNECT_GAP: ${{ contains(github.event.head_commit.message, '[root-disconnect-gap]') || contains(github.event.head_commit.message, '[spawner-gap]') || contains(github.event.head_commit.message, '[self-dismount-gap]') }}
-          CARRY_SPAWNER_GAP: ${{ contains(github.event.head_commit.message, '[spawner-gap]') || contains(github.event.head_commit.message, '[self-dismount-gap]') }}
-          CARRY_SELF_DISMOUNT_GAP: ${{ contains(github.event.head_commit.message, '[self-dismount-gap]') }}
+          CARRY_SIZE_GAP: ${{ contains(github.event.head_commit.message, '[size-gap]') || contains(github.event.head_commit.message, '[branch-gap]') || contains(github.event.head_commit.message, '[handoff-gap]') || contains(github.event.head_commit.message, '[rendered100-gap]') || contains(github.event.head_commit.message, '[root-disconnect-gap]') || contains(github.event.head_commit.message, '[spawner-gap]') || contains(github.event.head_commit.message, '[self-dismount-gap]') || contains(github.event.head_commit.message, '[cap-release-gap]') }}
+          CARRY_BRANCH_GAP: ${{ contains(github.event.head_commit.message, '[branch-gap]') || contains(github.event.head_commit.message, '[handoff-gap]') || contains(github.event.head_commit.message, '[rendered100-gap]') || contains(github.event.head_commit.message, '[root-disconnect-gap]') || contains(github.event.head_commit.message, '[spawner-gap]') || contains(github.event.head_commit.message, '[self-dismount-gap]') || contains(github.event.head_commit.message, '[cap-release-gap]') }}
+          CARRY_HANDOFF_GAP: ${{ contains(github.event.head_commit.message, '[handoff-gap]') || contains(github.event.head_commit.message, '[rendered100-gap]') || contains(github.event.head_commit.message, '[root-disconnect-gap]') || contains(github.event.head_commit.message, '[spawner-gap]') || contains(github.event.head_commit.message, '[self-dismount-gap]') || contains(github.event.head_commit.message, '[cap-release-gap]') }}
+          CARRY_HUNDRED_GAP: ${{ contains(github.event.head_commit.message, '[rendered100-gap]') || contains(github.event.head_commit.message, '[root-disconnect-gap]') || contains(github.event.head_commit.message, '[spawner-gap]') || contains(github.event.head_commit.message, '[self-dismount-gap]') || contains(github.event.head_commit.message, '[cap-release-gap]') }}
+          CARRY_ROOT_DISCONNECT_GAP: ${{ contains(github.event.head_commit.message, '[root-disconnect-gap]') || contains(github.event.head_commit.message, '[spawner-gap]') || contains(github.event.head_commit.message, '[self-dismount-gap]') || contains(github.event.head_commit.message, '[cap-release-gap]') }}
+          CARRY_SPAWNER_GAP: ${{ contains(github.event.head_commit.message, '[spawner-gap]') || contains(github.event.head_commit.message, '[self-dismount-gap]') || contains(github.event.head_commit.message, '[cap-release-gap]') }}
+          CARRY_SELF_DISMOUNT_GAP: ${{ contains(github.event.head_commit.message, '[self-dismount-gap]') || contains(github.event.head_commit.message, '[cap-release-gap]') }}
+          CARRY_CAP_RELEASE_GAP: ${{ contains(github.event.head_commit.message, '[cap-release-gap]') }}
         with:
           script: |
             await require('./ci/resolve_evidence.js')({ github, context, core });

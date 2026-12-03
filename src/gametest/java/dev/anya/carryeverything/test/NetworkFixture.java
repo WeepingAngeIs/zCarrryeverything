@@ -880,6 +880,17 @@ public final class NetworkFixture {
         }
         result.add("stressEntities", stress);
         result.addProperty("liveStressEntities", liveStress);
+        if (stage.equals("real-client-stress")) {
+            // Independently enumerate actual loaded pigs, not just the seeded
+            // UUID list or carry graph. Observation only, including after drop.
+            JsonArray bodies = new JsonArray();
+            for (ServerLevel world : server.getAllLevels()) for (Entity entity : world.getAllEntities()) {
+                if (entity.getType() == EntityType.PIG && !entity.isRemoved()) bodies.add(entityState(entity, manager));
+            }
+            result.add("stressEntityStates", bodies);
+            result.add("carryLimits", JSON.toJsonTree(Map.of("maxCarried", manager.rules().maxCarried(),
+                    "maxDepth", manager.rules().maxDepth())));
+        }
         ServerPlayer rootPlayer = server.getPlayerList().getPlayerByName("CarryA");
         if (rootPlayer != null) result.add("tree", JSON.toJsonTree(manager.snapshot(rootPlayer)));
         if (!STRESS_GROUPS.isEmpty()) {

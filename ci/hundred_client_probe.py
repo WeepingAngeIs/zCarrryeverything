@@ -29,17 +29,8 @@ def client_membership(state, snapshot, expected):
                    "Native pig vehicle UUIDs disagree with the independently enumerated server seats")
 
 
-def run_hundred_suite(rcon, a, b, report):
-    native.require(native.PROFILE == "unyieldingTest" and report["packagedJar"].get("productionOrigin"),
-                   "The capture requires the original production JAR and both pinned integrations")
-    for client in (a, b):
-        state = client.state()
-        native.require(state.get("connected") and state.get("renderedWorldFrames", 0) >= 10,
-                       "Both native clients must already render the fixture")
-        report["clients"][client.name] = {"initialState": state}
-    report["rendered"] = True
-    report["realNeoForgeClients"] = 2
-    native.trace("stage", name="exact-alpha2-rendered-100-only")
+def assemble_existing(rcon, a, b):
+    """Unchanged approved two-client, four-by-25-pig setup; no capture or profile."""
     prepared = rcon.fixture("setup real-client-stress")["snapshot"]
     groups = prepared["stressGroups"]
     native.require(len(groups) == 4 and all(len(group) == 25 for group in groups),
@@ -76,6 +67,21 @@ def run_hundred_suite(rcon, a, b, report):
     a.command("look", yaw=0, pitch=0, ticks=10)
     full = rcon.fixture()
     topology = membership(full, expected)
+    return expected, full, topology
+
+
+def run_hundred_suite(rcon, a, b, report):
+    native.require(native.PROFILE == "unyieldingTest" and report["packagedJar"].get("productionOrigin"),
+                   "The capture requires the original production JAR and both pinned integrations")
+    for client in (a, b):
+        state = client.state()
+        native.require(state.get("connected") and state.get("renderedWorldFrames", 0) >= 10,
+                       "Both native clients must already render the fixture")
+        report["clients"][client.name] = {"initialState": state}
+    report["rendered"] = True
+    report["realNeoForgeClients"] = 2
+    native.trace("stage", name="exact-alpha2-rendered-100-only")
+    expected, full, topology = assemble_existing(rcon, a, b)
     native.check(report, "exact-alpha2-100-independent-riders-seats-and-edges", topology=topology, server=full)
 
     # Camera only: no movement/stress interval, metrics reset or profiling pass.

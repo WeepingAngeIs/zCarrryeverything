@@ -12,6 +12,8 @@ module.exports = async ({ github, context, core }) => {
   const rootDisconnectGap = process.env.CARRY_ROOT_DISCONNECT_GAP === 'true';
   const spawnerGap = process.env.CARRY_SPAWNER_GAP === 'true';
   const selfDismountGap = process.env.CARRY_SELF_DISMOUNT_GAP === 'true';
+  const capReleaseGap = process.env.CARRY_CAP_RELEASE_GAP === 'true';
+  if (capReleaseGap && !selfDismountGap) throw new Error('Cap/release collection must retain the pinned self-dismount evidence');
   if (selfDismountGap && !spawnerGap) throw new Error('Self-dismount collection must retain the pinned spawner evidence');
   if (spawnerGap && !rootDisconnectGap) throw new Error('Spawner collection must retain the pinned root-disconnect evidence');
   if (rootDisconnectGap && !hundredGap) throw new Error('Root-disconnect collection must retain the pinned rendered-100 evidence');
@@ -38,10 +40,16 @@ module.exports = async ({ github, context, core }) => {
     throw new Error('Evidence-only spawner collection requires a completed pinned component');
   const selfDismountRecord = selfDismountGap && fs.existsSync('ci/self-dismount-gap-evidence.json')
     ? JSON.parse(fs.readFileSync('ci/self-dismount-gap-evidence.json', 'utf8')) : null;
-  const selfDismountPinned = selfDismountGap && evidenceOnly ? selfDismountRecord : null;
+  const selfDismountPinned = selfDismountGap && (evidenceOnly || capReleaseGap) ? selfDismountRecord : null;
   if (selfDismountGap && evidenceOnly && !Number.isSafeInteger(selfDismountPinned?.runId))
     throw new Error('Evidence-only self-dismount collection requires a completed pinned component');
-  const runId = selfDismountGap ? (selfDismountPinned ? selfDismountPinned.runId : context.runId)
+  const capReleaseRecord = capReleaseGap && fs.existsSync('ci/cap-release-gap-evidence.json')
+    ? JSON.parse(fs.readFileSync('ci/cap-release-gap-evidence.json', 'utf8')) : null;
+  const capReleasePinned = capReleaseGap && evidenceOnly ? capReleaseRecord : null;
+  if (capReleaseGap && evidenceOnly && !Number.isSafeInteger(capReleasePinned?.runId))
+    throw new Error('Evidence-only cap/release collection requires a completed pinned component');
+  const runId = capReleaseGap ? (capReleasePinned ? capReleasePinned.runId : context.runId)
+    : selfDismountGap ? (selfDismountPinned ? selfDismountPinned.runId : context.runId)
     : spawnerGap ? (spawnerPinned ? spawnerPinned.runId : context.runId)
     : rootDisconnectGap ? (rootDisconnectPinned ? rootDisconnectPinned.runId : context.runId)
     : hundredGap ? (hundredPinned ? hundredPinned.runId : context.runId)
@@ -56,7 +64,7 @@ module.exports = async ({ github, context, core }) => {
     opacTest: 'compatibility (opacTest)', ftbTest: 'compatibility (ftbTest)',
     'size-visual-evidence': 'rendered_size', 'branch-visual-evidence': 'rendered_branch',
     'handoff-visual-evidence': 'rendered_handoff', 'hundred-visual-evidence': 'rendered_hundred',
-    'root-disconnect-visual-evidence': 'rendered_root_disconnect', 'spawner-visual-evidence': 'rendered_spawner', 'self-dismount-visual-evidence': 'rendered_self_dismount'
+    'root-disconnect-visual-evidence': 'rendered_root_disconnect', 'spawner-visual-evidence': 'rendered_spawner', 'self-dismount-visual-evidence': 'rendered_self_dismount', 'cap-release-visual-evidence': 'rendered_cap_release'
   };
   const cache = new Map();
   async function sourceRun(id) {
@@ -72,7 +80,7 @@ module.exports = async ({ github, context, core }) => {
     return cache.get(key);
   }
   const anchor = await sourceRun(runId);
-  const anchorPin = selfDismountGap ? selfDismountPinned : spawnerGap ? spawnerPinned : rootDisconnectGap ? rootDisconnectPinned : hundredGap ? hundredPinned : handoffGap ? handoffPinned : branchGap ? branchPinned : sizeGap ? sizePinned : pinned;
+  const anchorPin = capReleaseGap ? capReleasePinned : selfDismountGap ? selfDismountPinned : spawnerGap ? spawnerPinned : rootDisconnectGap ? rootDisconnectPinned : hundredGap ? hundredPinned : handoffGap ? handoffPinned : branchGap ? branchPinned : sizeGap ? sizePinned : pinned;
   if (anchorPin && anchor.run.head_sha !== anchorPin.commit) throw new Error('Pinned verification commit mismatch');
   const protectedInputs = ['src/main', 'build.gradle.kts', 'gradle.properties',
     'settings.gradle', 'settings.gradle.kts', 'gradle', 'gradlew', 'gradlew.bat',
@@ -101,6 +109,7 @@ module.exports = async ({ github, context, core }) => {
   if (rootDisconnectGap) requiredKinds.push('root-disconnect-visual-evidence');
   if (spawnerGap) requiredKinds.push('spawner-visual-evidence');
   if (selfDismountGap) requiredKinds.push('self-dismount-visual-evidence');
+  if (capReleaseGap) requiredKinds.push('cap-release-visual-evidence');
   let specifications;
   if (sizeGap) {
     if (!targetBaseline || !Array.isArray(pinned.components))
@@ -130,6 +139,8 @@ module.exports = async ({ github, context, core }) => {
       : { kind: 'spawner-visual-evidence', runId, commit: anchor.run.head_sha });
     if (selfDismountGap) specifications.push(selfDismountPinned ? { ...selfDismountPinned, kind: 'self-dismount-visual-evidence', requireSuccess: true }
       : { kind: 'self-dismount-visual-evidence', runId, commit: anchor.run.head_sha });
+    if (capReleaseGap) specifications.push(capReleasePinned ? { ...capReleasePinned, kind: 'cap-release-visual-evidence', requireSuccess: true }
+      : { kind: 'cap-release-visual-evidence', runId, commit: anchor.run.head_sha });
   } else if (pinned && Array.isArray(pinned.components)) {
     specifications = pinned.components;
   } else if (reuse) {
@@ -155,7 +166,7 @@ module.exports = async ({ github, context, core }) => {
       || specifications.some(spec => !requiredKinds.includes(spec.kind)))
     throw new Error('The component manifest must contain exactly one of every required kind');
   if (pinned?.components && specifications.filter(spec => evidenceOnly || !sizeGap
-      || spec.kind !== (selfDismountGap ? 'self-dismount-visual-evidence' : spawnerGap ? 'spawner-visual-evidence' : rootDisconnectGap ? 'root-disconnect-visual-evidence' : hundredGap ? 'hundred-visual-evidence' : handoffGap ? 'handoff-visual-evidence' : branchGap ? 'branch-visual-evidence' : 'size-visual-evidence'))
+      || spec.kind !== (capReleaseGap ? 'cap-release-visual-evidence' : selfDismountGap ? 'self-dismount-visual-evidence' : spawnerGap ? 'spawner-visual-evidence' : rootDisconnectGap ? 'root-disconnect-visual-evidence' : hundredGap ? 'hundred-visual-evidence' : handoffGap ? 'handoff-visual-evidence' : branchGap ? 'branch-visual-evidence' : 'size-visual-evidence'))
       .some(spec => !Number.isSafeInteger(spec.artifactId) || !Number.isSafeInteger(spec.jobId)))
     throw new Error('Pinned components require exact artifact and job IDs');
   if (reuse && specifications.filter(spec => spec.kind !== 'opacTest')
@@ -248,6 +259,8 @@ module.exports = async ({ github, context, core }) => {
   const rootDisconnectFailedAttempts = rootDisconnectRecord?.failedAttempts ?? [];
   const spawnerFailedAttempts = spawnerRecord?.failedAttempts ?? [];
   const selfDismountFailedAttempts = selfDismountRecord?.failedAttempts ?? [];
+  const capReleaseFailedAttempts = capReleaseRecord?.failedAttempts ?? [];
+  if (!Array.isArray(capReleaseFailedAttempts)) throw new Error("Pinned cap/release failedAttempts must be an array");
   if (!Array.isArray(selfDismountFailedAttempts)) throw new Error("Pinned self-dismount failedAttempts must be an array");
   if (!Array.isArray(spawnerFailedAttempts)) throw new Error('Pinned spawner failedAttempts must be an array');
   if (!Array.isArray(rootDisconnectFailedAttempts)) throw new Error('Pinned root-disconnect failedAttempts must be an array');
@@ -262,7 +275,8 @@ module.exports = async ({ github, context, core }) => {
     ...hundredFailedAttempts.map(spec => ({ ...spec, kind: 'hundred-visual-evidence', requireFailure: true })),
     ...rootDisconnectFailedAttempts.map(spec => ({ ...spec, kind: 'root-disconnect-visual-evidence', requireFailure: true })),
     ...spawnerFailedAttempts.map(spec => ({ ...spec, kind: 'spawner-visual-evidence', requireFailure: true })),
-    ...selfDismountFailedAttempts.map(spec => ({ ...spec, kind: 'self-dismount-visual-evidence', requireFailure: true }))];
+    ...selfDismountFailedAttempts.map(spec => ({ ...spec, kind: 'self-dismount-visual-evidence', requireFailure: true })),
+    ...capReleaseFailedAttempts.map(spec => ({ ...spec, kind: 'cap-release-visual-evidence', requireFailure: true }))];
   for (const spec of failureSpecifications) {
     if (!Number.isSafeInteger(spec.artifactId) || !Number.isSafeInteger(spec.jobId))
       throw new Error('Preserved failure requires exact artifact and job IDs');
@@ -301,6 +315,7 @@ module.exports = async ({ github, context, core }) => {
   if (rootDisconnectGap) outcomes.rootDisconnectVisual = outcome('root-disconnect-visual-evidence');
   if (spawnerGap) outcomes.spawnerVisual = outcome('spawner-visual-evidence');
   if (selfDismountGap) outcomes.selfDismountVisual = outcome('self-dismount-visual-evidence');
+  if (capReleaseGap) outcomes.capReleaseVisual = outcome('cap-release-visual-evidence');
   if (evidenceOnly && Object.values(outcomes).some(value => value !== 'success'))
     throw new Error('Evidence-only collection requires completed successful component jobs');
   const metadata = {
@@ -344,6 +359,11 @@ module.exports = async ({ github, context, core }) => {
       productionArchiveReused: true, component: componentJobs.get('self-dismount-visual-evidence'),
       failedAttempts: preservedFailures.filter(row => row.source.kind === 'self-dismount-visual-evidence')
         .map(row => ({ artifactId: row.id, source: row.source, directory: row.directory })) } : null,
+    capReleaseGap: capReleaseGap ? { suite: 'cap-release-only', actualFaeTested: false, controlledSizeOnly: false,
+      nativeCapReleaseOnly: true, is100PlayerTest: false, faeProfileStatus: 'missing-effective-profile-and-unconfirmed-provider-hosting',
+      productionArchiveReused: true, component: componentJobs.get('cap-release-visual-evidence'),
+      failedAttempts: preservedFailures.filter(row => row.source.kind === 'cap-release-visual-evidence')
+        .map(row => ({ artifactId: row.id, source: row.source, directory: row.directory })) } : null,
     productionSource: componentJobs.get('verified-jar'),
     targetBaselineSource: targetBaseline ? { file: 'ci/target-baseline.json', commit: anchor.run.head_sha } : null,
     preservedFailedStartupArtifact: pinned ? pinned.preservedFailedStartupArtifact || null : null,
@@ -351,7 +371,8 @@ module.exports = async ({ github, context, core }) => {
     sourceJobDetails: [...new Map([...componentJobs.values(), ...preservedFailures.map(row => row.source)]
       .map(origin => [origin.runId + ':' + origin.job.id, origin])).values()],
     selectedArtifacts: selected, supersededArtifacts: superseded,
-    selectionRule: selfDismountGap ? 'Twelve exact existing components plus only ordinary normal-size native self-dismount followed by walking and stop; original production archive reused, no Fae or controlled size substitution'
+    selectionRule: capReleaseGap ? 'Thirteen exact existing components plus only native cap denial and full release using the existing two clients/100 pigs and cap 100; original production archive and wide branching frame reused'
+      : selfDismountGap ? 'Twelve exact existing components plus only ordinary normal-size native self-dismount followed by walking and stop; original production archive reused, no Fae or controlled size substitution'
       : spawnerGap ? 'Eleven exact existing components plus one native non-op Survival spawner denial and matched Creative control; original production archive reused, previous protected and house cases not replayed'
       : rootDisconnectGap ? 'Ten exact existing components plus one native root-carrier disconnect/reconnect with a continuously connected passenger; original production archive reused, no completed gameplay suite repeated'
       : hundredGap ? 'Nine exact existing components plus one rendered 100-pig frame with two native clients; original production archive reused, no headless profile or completed small-tree suite repeated'

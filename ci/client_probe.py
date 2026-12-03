@@ -82,6 +82,14 @@ SELF_DISMOUNT_SCOPE = {
 }
 SELF_DISMOUNT_SCOPE.pop("normalSizeRootDisconnectOnly")
 
+CAP_RELEASE_SCOPE = {
+    "actualFaeTested": False,
+    "controlledSizeOnly": False,
+    "nativeCapReleaseOnly": True,
+    "is100PlayerTest": False,
+    "faeProfileStatus": "missing-effective-profile-and-unconfirmed-provider-hosting",
+}
+
 
 def save(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -398,6 +406,10 @@ def capture(report: dict, rcon: Rcon, client: Client, scenario: str, label: str,
         shot.update(SPAWNER_SCOPE)
         shot["productionOrigin"] = report["packagedJar"]["productionOrigin"]
         shot["scope"] = "Original native non-op Survival spawner denial and matched non-op Creative pickup/place in the player's own actual OPAC claim"
+    elif SUITE == "cap-release-only":
+        shot.update(CAP_RELEASE_SCOPE)
+        shot["productionOrigin"] = report["packagedJar"]["productionOrigin"]
+        shot["scope"] = "Original native 100-rider cap denial and ordinary full release within the existing two-client/100-pig fixture; original wide branching frame reused"
     elif SUITE == "self-dismount-only":
         shot.update(SELF_DISMOUNT_SCOPE)
         shot["productionOrigin"] = report["packagedJar"]["productionOrigin"]
@@ -986,9 +998,9 @@ def main() -> int:
         raise SystemExit("Run this Actions harness under xvfb-run; actual rendering is required.")
     if PROFILE not in {"standalone", "ftbTest", "carryonTest", "opacTest", "unyieldingTest"}:
         raise SystemExit("Unknown optional client profile " + PROFILE)
-    if SUITE not in {"carry", "house", "size-only", "branch-only", "handoff-only", "hundred-only", "root-disconnect-only", "spawner-only", "self-dismount-only"}:
+    if SUITE not in {"carry", "house", "size-only", "branch-only", "handoff-only", "hundred-only", "root-disconnect-only", "spawner-only", "self-dismount-only", "cap-release-only"}:
         raise SystemExit("Unknown rendered client suite " + SUITE)
-    if SUITE in {"size-only", "branch-only", "handoff-only", "hundred-only", "root-disconnect-only", "spawner-only", "self-dismount-only"}:
+    if SUITE in {"size-only", "branch-only", "handoff-only", "hundred-only", "root-disconnect-only", "spawner-only", "self-dismount-only", "cap-release-only"}:
         require(PROFILE == "unyieldingTest" and bool(os.environ.get("CARRY_PACKAGED_JAR"))
                 and bool(os.environ.get("CARRY_ORIGINAL_JAR_RECEIPT")),
                 "Narrow native testing requires the unchanged original archive and combined pinned profile")
@@ -1046,6 +1058,12 @@ def main() -> int:
         report["notCovered"] = ["unknown modded or generated spawners", "full Cobblemon Unyielding pack", "Fae/Origins",
                                 "previously completed protected/claim-denied spawner, indirect house, carry tree, release, scale, stress and restart suites"]
         report["observationScope"] = "One ordinary player-placed vanilla spawner. The same native non-op player attempts pickup in Survival, then Creative pickup/place inside their own OPAC claim with bypass modes off. Server interaction receipts, authoritative game mode and operator status, custody, bounded world counts and original spawner NBT are recorded."
+    elif SUITE == "cap-release-only":
+        report.update(CAP_RELEASE_SCOPE)
+        report["notCovered"] = ["100 connected players", "Fae or scaled-body substitute", "full Cobblemon Unyielding pack",
+                                "AI/pathfinding or new performance profile", "all pigs visually separable after release",
+                                "previously completed smaller-tree, clearance, dismount, logout, house, portal or claim matrices"]
+        report["observationScope"] = "Existing two native clients and 100 vanilla pigs at existing maxCarried=100. After approved assembly, non-op native glove pickup of the root would require 101 carried entities and must be denied with actual client feedback. Native /carry drop all must ground the same 100 UUIDs and clear server and both clients seats. Settled observations and 30 idle ticks; no new entities or cap change."
     elif SUITE == "self-dismount-only":
         report.update(SELF_DISMOUNT_SCOPE)
         report["notCovered"] = ["Fae/Origins or scaled-body stand-in", "full Cobblemon Unyielding pack",
@@ -1157,6 +1175,9 @@ def main() -> int:
         elif SUITE == "spawner-only":
             from spawner_client_probe import run_spawner_suite
             run_spawner_suite(rcon, clients[0], clients[1], report)
+        elif SUITE == "cap-release-only":
+            from cap_release_client_probe import run_cap_release_suite
+            run_cap_release_suite(rcon, clients[0], clients[1], report)
         elif SUITE == "self-dismount-only":
             from self_dismount_client_probe import run_self_dismount_suite
             run_self_dismount_suite(rcon, clients[0], clients[1], report)

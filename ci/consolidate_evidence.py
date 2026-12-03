@@ -30,6 +30,7 @@ hundred_gap = source.get("hundredGap")
 root_disconnect_gap = source.get("rootDisconnectGap")
 spawner_gap = source.get("spawnerGap")
 self_dismount_gap = source.get("selfDismountGap")
+cap_release_gap = source.get("capReleaseGap")
 SIZE_KIND = "size-visual-evidence"
 BRANCH_KIND = "branch-visual-evidence"
 HANDOFF_KIND = "handoff-visual-evidence"
@@ -37,7 +38,8 @@ HUNDRED_KIND = "hundred-visual-evidence"
 ROOT_DISCONNECT_KIND = "root-disconnect-visual-evidence"
 SPAWNER_KIND = "spawner-visual-evidence"
 SELF_DISMOUNT_KIND = "self-dismount-visual-evidence"
-NARROW_KINDS = {SELF_DISMOUNT_KIND, SIZE_KIND, BRANCH_KIND, HANDOFF_KIND, HUNDRED_KIND, ROOT_DISCONNECT_KIND, SPAWNER_KIND}
+CAP_RELEASE_KIND = "cap-release-visual-evidence"
+NARROW_KINDS = {CAP_RELEASE_KIND, SELF_DISMOUNT_KIND, SIZE_KIND, BRANCH_KIND, HANDOFF_KIND, HUNDRED_KIND, ROOT_DISCONNECT_KIND, SPAWNER_KIND}
 SIZE_FLAGS = {"actualFaeTested": False, "controlledSizeOnly": True,
               "faeProfileStatus": "missing-effective-profile-and-unconfirmed-provider-hosting"}
 BRANCH_FLAGS = {**SIZE_FLAGS, "controlledSizeOnly": False, "normalSizeBranchOnly": True}
@@ -46,7 +48,8 @@ HUNDRED_FLAGS = {**SIZE_FLAGS, "controlledSizeOnly": False, "rendered100Only": T
 ROOT_DISCONNECT_FLAGS = {**SIZE_FLAGS, "controlledSizeOnly": False, "normalSizeRootDisconnectOnly": True}
 SPAWNER_FLAGS = {**SIZE_FLAGS, "controlledSizeOnly": False, "nonOpSpawnerOnly": True}
 SELF_DISMOUNT_FLAGS = {**SIZE_FLAGS, "controlledSizeOnly": False, "normalSizeSelfDismountOnly": True}
-NARROW_FLAGS = {SELF_DISMOUNT_KIND: SELF_DISMOUNT_FLAGS, SIZE_KIND: SIZE_FLAGS, BRANCH_KIND: BRANCH_FLAGS, HANDOFF_KIND: HANDOFF_FLAGS,
+CAP_RELEASE_FLAGS = {**SIZE_FLAGS, "controlledSizeOnly": False, "nativeCapReleaseOnly": True, "is100PlayerTest": False}
+NARROW_FLAGS = {CAP_RELEASE_KIND: CAP_RELEASE_FLAGS, SELF_DISMOUNT_KIND: SELF_DISMOUNT_FLAGS, SIZE_KIND: SIZE_FLAGS, BRANCH_KIND: BRANCH_FLAGS, HANDOFF_KIND: HANDOFF_FLAGS,
                 HUNDRED_KIND: HUNDRED_FLAGS, ROOT_DISCONNECT_KIND: ROOT_DISCONNECT_FLAGS, SPAWNER_KIND: SPAWNER_FLAGS}
 
 
@@ -66,6 +69,8 @@ def hundred_scope_matches(value):
 
 
 def narrow_scope_matches(kind, value):
+    if kind == CAP_RELEASE_KIND:
+        return cap_release_scope_matches(value)
     if kind == SELF_DISMOUNT_KIND:
         return self_dismount_scope_matches(value)
     if kind == SPAWNER_KIND:
@@ -95,6 +100,10 @@ def spawner_scope_matches(value):
 
 def self_dismount_scope_matches(value):
     return all(value.get(key) == expected for key, expected in SELF_DISMOUNT_FLAGS.items())
+
+
+def cap_release_scope_matches(value):
+    return all(value.get(key) == expected for key, expected in CAP_RELEASE_FLAGS.items())
 
 
 base = "https://github.com/WeepingAngeIs/zCarrryeverything"
@@ -144,6 +153,11 @@ if self_dismount_gap is not None and (spawner_gap is None or not isinstance(self
         or self_dismount_gap.get("suite") != "self-dismount-only" or not self_dismount_scope_matches(self_dismount_gap)
         or self_dismount_gap.get("productionArchiveReused") is not True):
     raise SystemExit("The self-dismount component must retain its ordinary native case and original archive")
+
+if cap_release_gap is not None and (self_dismount_gap is None or not isinstance(cap_release_gap, dict)
+        or cap_release_gap.get("suite") != "cap-release-only" or not cap_release_scope_matches(cap_release_gap)
+        or cap_release_gap.get("productionArchiveReused") is not True):
+    raise SystemExit("The native cap/release component must retain its bounded fixture scope and original archive")
 
 # The repair/packaging run is not the source of every component. Keep the
 # original job identity beside each artifact instead of relabeling its contents.
@@ -342,6 +356,7 @@ for path in sorted(OUT.rglob("*")):
                         "normalSizeRootDisconnectOnly": data.get("normalSizeRootDisconnectOnly"),
                         "nonOpSpawnerOnly": data.get("nonOpSpawnerOnly"),
                         "normalSizeSelfDismountOnly": data.get("normalSizeSelfDismountOnly"),
+                        "nativeCapReleaseOnly": data.get("nativeCapReleaseOnly"),
                         "launchMode": data.get("launchMode"),
                         "targetBaseline": data.get("targetBaseline"),
                         "runtimeProofs": data.get("runtimeProofs", []),
@@ -360,7 +375,7 @@ for path in sorted(OUT.rglob("*")):
 for job, artifact_kind in (("visual", "visual-evidence"), ("houseVisual", "house-visual-evidence"),
                            ("sizeVisual", SIZE_KIND), ("branchVisual", BRANCH_KIND), ("handoffVisual", HANDOFF_KIND),
                            ("hundredVisual", HUNDRED_KIND), ("rootDisconnectVisual", ROOT_DISCONNECT_KIND),
-                           ("spawnerVisual", SPAWNER_KIND), ("selfDismountVisual", SELF_DISMOUNT_KIND)):
+                           ("spawnerVisual", SPAWNER_KIND), ("selfDismountVisual", SELF_DISMOUNT_KIND), ("capReleaseVisual", CAP_RELEASE_KIND)):
     if source["jobs"].get(job) != "success":
         continue
     expected = component_path(artifact_kind, "client-evidence/report.json")
@@ -454,6 +469,10 @@ for report in reports:
         if (spawner_gap is None or report["suite"] != "spawner-only" or report["profile"] != "unyieldingTest"
                 or not spawner_scope_matches(report)):
             errors.append("The spawner report must identify only the non-op native mode boundary and original archive: " + report["file"])
+    if origin["kind"] == CAP_RELEASE_KIND:
+        if (cap_release_gap is None or report["suite"] != "cap-release-only" or report["profile"] != "unyieldingTest"
+                or not cap_release_scope_matches(report)):
+            errors.append("The native cap/release report must identify its existing fixture and original archive: " + report["file"])
     if origin["kind"] == SELF_DISMOUNT_KIND:
         if (self_dismount_gap is None or report["suite"] != "self-dismount-only" or report["profile"] != "unyieldingTest"
                 or not self_dismount_scope_matches(report)):
@@ -650,6 +669,7 @@ index = {"commit": commit, "runId": run, "runUrl": base + "/actions/runs/" + run
          "rootDisconnectGap": root_disconnect_gap,
          "spawnerGap": spawner_gap,
          "selfDismountGap": self_dismount_gap,
+         "capReleaseGap": cap_release_gap,
          "jobs": source["jobs"],
          "captures": captures, "reports": reports, "binaries": binaries,
          "reportingErrata": [report["reportingErratum"] for report in reports if "reportingErratum" in report],
@@ -701,6 +721,10 @@ if self_dismount_gap is not None:
     index["boundaries"] += [
         "The self-dismount-only component adds one ordinary head-seated player using native sneak, then native forward input and key-release stop. Both players keep unmodified scale 1.0. Server graph/live seat counts and both clients tracked seats/unique players establish cleanup at settled observations.",
         "Earlier normal-size native evidence showed self-dismount and zero seats but did not issue directional walking afterward; its separate drop-walking case and controlled-size hand-carry case are retained at their original scope, not substituted."]
+if cap_release_gap is not None:
+    index["boundaries"] += [
+        "The cap-release-only component uses the same two real clients, 100 vanilla pigs and configured cap 100. Native non-op glove pickup of the existing root would require 101 carried entities; the native server message and unchanged UUID/edge sets establish cap denial. Ordinary native /carry drop all must ground the same 100 pigs with zero server/both-client seats.",
+        "The existing operator mob assembly prepares this one boundary; no extra entity, capacity change, Fae substitute, new headless timing profile or replay of smaller gameplay cases. Released pigs can overlap on the shared recovery ground; independent identities establish count, not separate silhouettes. The original wide 100 frame keeps run 47018950779."]
 (OUT / "EVIDENCE-INDEX.json").write_text(json.dumps(index, indent=2) + "\n")
 shutil.copy2(ROOT / "docs" / "profiling-scope.md", OUT / "PROFILING-AND-VISUAL-REVIEW.md")
 checkpoint = ROOT / "docs" / ("verification-" + evidence_run + ".md")
@@ -732,6 +756,8 @@ if spawner_gap is not None:
     shutil.copy2(ROOT / "docs" / "verification-native-spawner.md", OUT / "SPAWNER-VERIFICATION.md")
 if self_dismount_gap is not None:
     shutil.copy2(ROOT / "docs" / "verification-native-self-dismount.md", OUT / "SELF-DISMOUNT-VERIFICATION.md")
+if cap_release_gap is not None:
+    shutil.copy2(ROOT / "docs" / "verification-native-cap-release.md", OUT / "CAP-RELEASE-VERIFICATION.md")
 if index["reportingErrata"]:
     shutil.copy2(ROOT / "ci" / "branch-report-erratum.json", OUT / "BRANCH-REPORT-ERRATUM.json")
 production_origin = source.get("productionSource") or component_by_kind["verified-jar"]["source"]
@@ -780,6 +806,10 @@ if spawner_gap is not None:
     lines += ["", "## Native non-op spawner mode boundary", "",
               "The separate spawner-only component uses the original alpha.2 archive and both pinned integrations for one non-op Survival denial and the same player's matched Creative pickup/place control. Earlier spawner and house matrices are reused.",
               "See [the spawner checkpoint](SPAWNER-VERIFICATION.md) and the original native report/captures for the actual result, operator/mode observations, full spawner payload comparison and bounded count scope."]
+if cap_release_gap is not None:
+    lines += ["", "## Native configured capacity and full release", "",
+              "Only the uncovered native cap/release boundary uses the approved two-client, 100-pig fixture and original alpha.2 archive with both integrations. Earlier wide 100 imagery and headless profile keep their actual source identities.",
+              "See [the native cap/release checkpoint](CAP-RELEASE-VERIFICATION.md) and its original report/captures for the actual result and scope. This is 100 carried mobs, not 100 connected players."]
 if self_dismount_gap is not None:
     lines += ["", "## Native self-dismount followed by walking", "",
               "One ordinary normal-size player self-dismounts with the native sneak key, walks out of initial body contact, then walks independently while the former carrier stays still and stops normally. Server and both native client seat/player identities are recorded on the original alpha.2 archive with both integrations.",

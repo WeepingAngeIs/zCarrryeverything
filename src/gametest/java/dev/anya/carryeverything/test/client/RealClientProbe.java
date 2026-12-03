@@ -42,6 +42,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.ClientChatReceivedEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.client.event.RenderLivingEvent;
 
@@ -70,8 +71,23 @@ public final class RealClientProbe {
     private static final Set<UUID> pigsThisFrame = new HashSet<>();
     private static final Set<UUID> observedPigs = new HashSet<>();
     private static List<UUID> pigsLastFrame = List.of();
+    private static final List<JsonObject> systemMessages = new ArrayList<>();
+    private static long systemMessageSequence;
 
     private RealClientProbe() {}
+
+    /** Read-only receipt of native system feedback; no message is injected or changed. */
+    @SubscribeEvent
+    public static void systemMessage(ClientChatReceivedEvent.System event) {
+        if (!ENABLED) return;
+        JsonObject observed = new JsonObject();
+        observed.addProperty("sequence", ++systemMessageSequence);
+        observed.addProperty("clientTick", ticks);
+        observed.addProperty("overlay", event.isOverlay());
+        observed.addProperty("text", event.getMessage().getString());
+        systemMessages.add(observed);
+        if (systemMessages.size() > 32) systemMessages.remove(0);
+    }
 
     @SubscribeEvent
     public static void beforeTick(ClientTickEvent.Pre event) {
@@ -358,6 +374,8 @@ public final class RealClientProbe {
         result.add("submittedPigRenderUuidsLastFrame", JSON.toJsonTree(pigsLastFrame));
         result.add("observationFilterUuids", JSON.toJsonTree(observedPigs.stream().sorted().toList()));
         result.addProperty("completedCommands", completed);
+        result.addProperty("systemMessageSequence", systemMessageSequence);
+        result.add("receivedSystemMessages", JSON.toJsonTree(systemMessages));
         result.addProperty("wallMillis", System.currentTimeMillis());
         result.addProperty("username", minecraft.getUser().getName());
         result.addProperty("screen", minecraft.screen == null ? null : minecraft.screen.getClass().getName());
