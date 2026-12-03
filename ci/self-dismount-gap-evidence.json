@@ -1,0 +1,10 @@
+{
+  "failedAttempts": [
+    {
+      "runId": 47068726952,
+      "commit": "ead6cc2ffb78d7716cecee6de8e51beb66fd1a0d",
+      "artifactId": 15701960168,
+      "jobId": 144122359259
+    }
+  ]
+}

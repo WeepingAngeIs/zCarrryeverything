@@ -40,13 +40,16 @@ show one unique player rider, matching both clients' tracked seat UUIDs.
 
 The passenger uses the native sneak key, waits for ordinary propagation, then
 uses native forward input for twenty ticks and releases the key. The server
-and native player must move more than 0.75 blocks while the former carrier
-stays still. After twelve settling ticks and thirty further idle ticks both
+and native player must move more than 0.75 blocks. This first walk separates
+the players if safe grounding put their ordinary bodies at the same spot.
+After the recorded client boxes show separation, another twelve ticks of
+native walking must move the passenger more than 0.75 blocks while the former
+carrier stays still. After twelve settling ticks and thirty further idle ticks both
 players must stop normally, retain their identities, health and inventory,
 and stand safely with no carried pose. Server graph, live-seat/rider counts,
 both native clients' tracked seats and unique player lists must remain clear.
-No direct dismount, teleport, position packet or carry-manager call performs
-the tested release or movement.
+No direct dismount or carry-manager call, teleport, or manually injected
+movement packet performs the tested release or movement.
 
 Two original rendered screenshots bracket the case: the seated player before
 self-dismount and both players after walking/stopping. Their metadata records
@@ -54,9 +57,25 @@ the exact run, fixture commit, JAR, client state and server observations.
 
 ## Result
 
-Pending the dedicated `rendered_self_dismount` job. This checkpoint does not
-claim a pass. The original native report, screenshots, archive receipt and
-three actual JVM proofs will record the result.
+Pending the corrected dedicated `rendered_self_dismount` job. The first run,
+`47068726952`, at fixture commit `ead6cc2ffb78d7716cecee6de8e51beb66fd1a0d`,
+failed an overstrict fixture assertion that the carrier must remain still
+even during initial player contact. Its original report and two PNGs remain
+pinned in artifact `15701960168`, job `144122359259`.
+
+That report proves the native self-dismount cleared all server and both-client
+seats. It records both normal players at `(0.5,65,0.5)` with overlapping native
+boxes, then the passenger at `x=4.980929806110742` and the carrier at
+`x=0.31593400711097097`. This is a 4.480929806110742-block native walk and a
+0.18406599288902903-block carrier nudge while separating. Both players retained
+health 20, standing pose and zero carry relationships. The first run is not
+relabeled as a pass and did not finish the later idle-stop check.
+
+The corrected observation records initial contact explicitly, then retains
+the strict stationary-carrier check for additional native walking after the
+players are separated, followed by the idle-stop check. It changes only the
+fixture, not production behavior. Original reports, screenshots, archive
+receipts and the three actual JVM proofs will record the final result.
 
 ## Scope
 

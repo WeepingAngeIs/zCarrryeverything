@@ -134,18 +134,42 @@ def run_case(rcon, a, b, report):
     native.require(displacement > 0.75
                    and moved_clients["CarryB"]["x"] - dismounted_clients["CarryB"]["x"] > 0.75,
                    "Self-dismounted native player did not walk on both server and client")
-    native.require(all(abs(moved["actors"]["CarryA"][axis] - dismounted["actors"]["CarryA"][axis]) < 0.08
-                       for axis in ("x", "y", "z")), "The released player's movement moved the former carrier")
-    native.check(report, "self-dismounted-player-walks-without-moving-carrier", before=dismounted, after=moved,
-                 clients=moved_clients, nativeInput=walking, horizontalDisplacement=displacement)
+    # Safe grounding can put both ordinary players at the same spot. Their
+    # first movement then has vanilla entity contact; measure independent
+    # movement only after the original client boxes confirm separation.
+    before_boxes = {p["name"]: p["boundingBox"] for p in dismounted_clients["CarryA"]["players"]}
+    after_boxes = {p["name"]: p["boundingBox"] for p in moved_clients["CarryA"]["players"]}
+    def overlap(boxes):
+        left, right = boxes["CarryA"], boxes["CarryB"]
+        return all(left["min" + axis] < right["max" + axis] and left["max" + axis] > right["min" + axis]
+                   for axis in ("X", "Y", "Z"))
+    native.require(not overlap(after_boxes), "The native walk did not separate the two player bodies")
+    native.check(report, "self-dismounted-player-walks-out-of-initial-contact", before=dismounted, after=moved,
+                 clients=moved_clients, nativeInput=walking, horizontalDisplacement=displacement,
+                 initialPlayerBoxesOverlap=overlap(before_boxes), initialBoxes=before_boxes, separatedBoxes=after_boxes,
+                 initialCarrierDisplacement={axis: moved["actors"]["CarryA"][axis] - dismounted["actors"]["CarryA"][axis]
+                                             for axis in ("x", "y", "z")})
+    independent_input = b.command("walk", forward=True, yaw=-90, pitch=0, ticks=12)
+    b.command("wait", ticks=12)
+    independent = rcon.fixture()
+    clear(independent, identities, inventories)
+    independent_clients = views(a, b, identities, [])
+    independent_distance = independent["actors"]["CarryB"]["x"] - moved["actors"]["CarryB"]["x"]
+    native.require(independent_distance > 0.75
+                   and independent_clients["CarryB"]["x"] - moved_clients["CarryB"]["x"] > 0.75,
+                   "The separated player could not continue ordinary native walking")
+    native.require(all(abs(independent["actors"]["CarryA"][axis] - moved["actors"]["CarryA"][axis]) < 0.08
+                       for axis in ("x", "y", "z")), "Separated passenger movement still moved the former carrier")
+    native.check(report, "self-dismounted-player-walks-independently-after-contact", before=moved, after=independent,
+                 clients=independent_clients, nativeInput=independent_input, horizontalDisplacement=independent_distance)
     b.command("wait", ticks=30)
     stopped = rcon.fixture()
     clear(stopped, identities, inventories)
     stopped_clients = views(a, b, identities, [])
-    native.require(all(abs(stopped["actors"][name][axis] - moved["actors"][name][axis]) < 0.08
+    native.require(all(abs(stopped["actors"][name][axis] - independent["actors"][name][axis]) < 0.08
                        for name in identities for axis in ("x", "y", "z")),
                    "Native key release left movement drift after self-dismount")
-    native.check(report, "self-dismounted-player-stops-without-ghost-passenger", before=moved, after=stopped,
+    native.check(report, "self-dismounted-player-stops-without-ghost-passenger", before=independent, after=stopped,
                  clients=stopped_clients, quietTicks=30)
     picture(report, rcon, a, "native-self-dismount-walked-and-stopped",
             "Former passenger walked with native input and stopped; no server or client seats or duplicate player remain")
