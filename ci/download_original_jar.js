@@ -33,9 +33,22 @@ module.exports = async ({ github, context, core }) => {
       || artifact.size_in_bytes !== pin.archive.bytes || artifact.digest !== 'sha256:' + pin.archive.sha256
       || artifact.workflow_run?.head_sha !== pin.commit)
     throw new Error('Original artifact metadata no longer matches the inspected pin');
-  const response = await github.rest.actions.downloadArtifact({
-    ...context.repo, artifact_id: pin.artifactId, archive_format: 'zip'
-  });
+  // Storage can return a transient ServerBusy after the metadata checks pass.
+  // Retry only the same read; identity checks below still apply to every byte.
+  let response;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      response = await github.rest.actions.downloadArtifact({
+        ...context.repo, artifact_id: pin.artifactId, archive_format: 'zip'
+      });
+      break;
+    } catch (error) {
+      if (attempt === 3 || ![429, 500, 502, 503, 504].includes(error.status)) throw error;
+      core.warning('Original artifact storage returned HTTP ' + error.status
+        + '; retrying the same pinned artifact (' + attempt + '/3).');
+      await new Promise(resolve => setTimeout(resolve, attempt * 2000));
+    }
+  }
   const bytes = Buffer.from(response.data);
   if (bytes.length !== pin.archive.bytes || crypto.createHash('sha256').update(bytes).digest('hex') !== pin.archive.sha256)
     throw new Error('Original artifact download failed its exact byte identity check');

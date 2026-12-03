@@ -49,9 +49,17 @@ player range keeps timer data stable while comparing the payload.
 
 ## Result
 
-Pending the dedicated `rendered_spawner` job. This prepared checkpoint does
-not claim a pass. The actual run's raw report, original PNGs, exact archive
-receipt and three JVM proofs are authoritative.
+The first hosted attempt, run `47051358722` at fixture commit
+`15c346e4d02fb8012b4ff60ab0eff4cd710c4462`, stopped before gameplay: GitHub's
+artifact storage returned HTTP 503 / `ServerBusy` while downloading the
+original archive. Its environment-only artifact `15692783995` and failed job
+`144063814032` are pinned for retention. There is no gameplay result or PNG
+from that attempt. Its collector also failed on a transient GitHub API error.
+
+Only that same pinned download now has a bounded retry for transient HTTP
+errors; all identity checks remain mandatory. The dedicated native check is
+still pending. The eventual run's raw report, original PNGs, exact archive
+receipt and three JVM proofs are authoritative; this checkpoint claims no pass.
 
 ## Scope
 
