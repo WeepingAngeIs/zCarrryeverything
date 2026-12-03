@@ -662,7 +662,7 @@ jobs:
           name: carryeverything-house-visual-evidence-46532127374
           path: build/evidence-batch/prior/house-46532127374
       - name: Inspect the preserved cap attempt without replaying gameplay
-        if: ${{ contains(github.event.head_commit.message, '[cap-audit]') }}
+        if: ${{ contains(github.event.head_commit.message, '[cap-audit]') || contains(github.event.head_commit.message, '[cap-release-gap]') }}
         run: python3 ci/inspect_cap_attempt.py
       - name: Index exact evidence and verify matching binaries
         env:
