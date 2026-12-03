@@ -1,5 +1,12 @@
 # Native root-carrier disconnect on the exact alpha.2 JAR
 
+**Passed:** the single native root-disconnect/reconnect case, six checks and
+three original PNGs, on the unchanged alpha.2 archive. The native job
+[143999494499](https://github.com/WeepingAngeIs/zCarrryeverything/actions/runs/47032193275/job/143999494499)
+passed in [run 47032193275](https://github.com/WeepingAngeIs/zCarrryeverything/actions/runs/47032193275)
+at fixture commit `ff9c432f6da12ca4f3af6d9af05609affc177a83`.
+The complete workflow succeeded. All eight unrelated gameplay jobs were skipped.
+
 ## Why this single case
 
 At branch head `4432b1727031cae300fee44ccfb8ded45b5fa6cf`, all existing Actions
@@ -53,9 +60,65 @@ actual connected-player count: only B is connected during the offline image.
 
 ## Result
 
-Pending the dedicated `rendered_root_disconnect` job. The raw report and
-original screenshots from its actual run are authoritative; this prepared
-checkpoint does not claim a pass.
+| Observed checkpoint | Result |
+| --- | --- |
+| Native setup | Three actual riders, seats and graph edges, zero duplicates; two real players and two original pigs |
+| Root offline | B remains connected, standing on safe Overworld ground at health 20; both pigs at health 10; all carry counts zero |
+| Passenger input while root offline | B walks 3.449989930114064 blocks with native movement input |
+| Root reconnect | Same client process, second server login and new rendered frames; B has one login and zero logouts throughout |
+| Independent root walking | A walks 2.932816300683299 blocks; B stays in place; all original members retained and zero seats/edges |
+
+The independent observer recorded 315 completed server Post ticks, zero block
+collision, hazard or noPhysics ticks, and minimum health 20/20/10/10. Collision
+checks use the recorded 0.002-block contact tolerance. Native views match at
+settled checkpoints; this does not exclude every transient predicted frame.
+B's rendered-world count increased from 154 before logout to 198 at grounded
+recovery. A's reconnect check advanced its count from 179 to 222 in the same
+client process. Both clients quit normally and the dedicated server stopped
+normally, all with exit code zero.
+
+All three JVM proofs are valid with no errors. Actual production class and
+resource origins match the original JAR, with the exact Minecraft, NeoForge,
+Java, Carry On and OPAC pins above. The preparation task graph contains only
+fixture/native-launch preparation; no production compile or JAR task ran.
+
+### Original evidence
+
+The [original native artifact 15684685270](https://github.com/WeepingAngeIs/zCarrryeverything/actions/runs/47032193275/artifacts/15684685270)
+is 915,949 bytes, SHA-256
+`a579b62db3f2e2bc19712b2f67f7a02b3d575f0daba193b2ffb82362ebe81598`.
+The raw `client-evidence/report.json` is 783,504 bytes, SHA-256
+`ee6dfd392ae82b1e1efbeeda2952b90d714ea58cd8e5f2215318446aa522b9f1`.
+
+| Original PNG | Bytes | Connected players | SHA-256 |
+| --- | ---: | ---: | --- |
+| `CarryB-native-root-disconnect-before.png` | 203,514 | 2 | `5f56e013b35e05e62f9d443d947936f1f7e60d59edae6f07ab7170ae61ddd5fb` |
+| `CarryB-native-root-offline-passenger-grounded.png` | 167,309 | 1 | `4ef341ea4e3991cf7d70f2df2b9b9446fee281957e47ac96c44aef3834ae5236` |
+| `CarryB-native-root-rejoined-all-grounded.png` | 148,180 | 2 | `e7356f2ef1b65e62d2b13b5f20569b5c17e4d2900d67cca7ade3438a0f2c8af5` |
+
+All three are unedited 800 x 600 native framebuffer captures, visually
+inspected. The first shows the assembled player/nested/hand arrangement. The
+second shows B standing on the real floor after A leaves, without the black
+void or seated pose. The third is B's view after A rejoins: B and floor remain
+visible, while A is outside the camera frame and one pig is partly clipped by
+the image edge. Bodies may overlap or be outside a frame; exact preservation
+and reconnect results come from the matching server/client UUID observations,
+not counting silhouettes in the PNG. No successful gameplay was rerun to
+reframe a capture.
+
+The first [consolidated artifact 15685105240](https://github.com/WeepingAngeIs/zCarrryeverything/actions/runs/47032193275/artifacts/15685105240)
+is 27,036,423 bytes, SHA-256
+`032c7ee6b7e018189c15b2f4a0a052f05860858beae144554a983e0dae74ad21`.
+Its index has zero evidence errors, eleven exact selected components,
+45 PNGs, 16 reports and 32 runtime-proof files. All 40 previous PNG identities
+are unchanged; additions are these three passing-run captures and two separately
+labeled captures from the failed reader attempt. Counts include historical and
+failed evidence and must not be described as 45 new or passing screenshots.
+The raw passing and failed reports are byte-for-byte unchanged. A final
+evidence-only packaging run records its own identity and reuses those exact
+original artifacts without launching another game.
+
+### Preserved first attempt
 
 The first native attempt, [run 47031493235](https://github.com/WeepingAngeIs/zCarrryeverything/actions/runs/47031493235),
 stopped with a reader `KeyError: tree` after the root disconnected. The fixture
