@@ -13,6 +13,9 @@ module.exports = async ({ github, context, core }) => {
   const spawnerGap = process.env.CARRY_SPAWNER_GAP === 'true';
   const selfDismountGap = process.env.CARRY_SELF_DISMOUNT_GAP === 'true';
   const capReleaseGap = process.env.CARRY_CAP_RELEASE_GAP === 'true';
+  const capAudit = process.env.CARRY_CAP_AUDIT === 'true';
+  if (capAudit && (!evidenceOnly || !selfDismountGap || capReleaseGap))
+    throw new Error('Cap attempt audit only inspects preserved failure while reusing completed components');
   if (capReleaseGap && !selfDismountGap) throw new Error('Cap/release collection must retain the pinned self-dismount evidence');
   if (selfDismountGap && !spawnerGap) throw new Error('Self-dismount collection must retain the pinned spawner evidence');
   if (spawnerGap && !rootDisconnectGap) throw new Error('Spawner collection must retain the pinned root-disconnect evidence');
@@ -43,7 +46,7 @@ module.exports = async ({ github, context, core }) => {
   const selfDismountPinned = selfDismountGap && (evidenceOnly || capReleaseGap) ? selfDismountRecord : null;
   if (selfDismountGap && evidenceOnly && !Number.isSafeInteger(selfDismountPinned?.runId))
     throw new Error('Evidence-only self-dismount collection requires a completed pinned component');
-  const capReleaseRecord = capReleaseGap && fs.existsSync('ci/cap-release-gap-evidence.json')
+  const capReleaseRecord = (capReleaseGap || capAudit) && fs.existsSync('ci/cap-release-gap-evidence.json')
     ? JSON.parse(fs.readFileSync('ci/cap-release-gap-evidence.json', 'utf8')) : null;
   const capReleasePinned = capReleaseGap && evidenceOnly ? capReleaseRecord : null;
   if (capReleaseGap && evidenceOnly && !Number.isSafeInteger(capReleasePinned?.runId))
@@ -320,7 +323,7 @@ module.exports = async ({ github, context, core }) => {
     throw new Error('Evidence-only collection requires completed successful component jobs');
   const metadata = {
     sourceRunId: String(runId), sourceCommit: anchor.run.head_sha, sourceRunAttempt: anchor.run.run_attempt,
-    sourceRunConclusion: anchor.run.conclusion, packagingOnly: evidenceOnly, targetedRecheck: opacRecheck,
+    sourceRunConclusion: anchor.run.conclusion, packagingOnly: evidenceOnly, targetedRecheck: opacRecheck, capAttemptAuditOnly: capAudit,
     jobs: outcomes, compatibilityProfiles: compatibilityResults, targetBaseline,
     runtimeProofRequired: targetBaseline !== null, expectedProductionJar,
     sizeGap: sizeGap ? { ...sizeSource.scope, originalArtifact: sizeSource,

@@ -614,6 +614,7 @@ jobs:
           CARRY_SPAWNER_GAP: ${{ contains(github.event.head_commit.message, '[spawner-gap]') || contains(github.event.head_commit.message, '[self-dismount-gap]') || contains(github.event.head_commit.message, '[cap-release-gap]') }}
           CARRY_SELF_DISMOUNT_GAP: ${{ contains(github.event.head_commit.message, '[self-dismount-gap]') || contains(github.event.head_commit.message, '[cap-release-gap]') }}
           CARRY_CAP_RELEASE_GAP: ${{ contains(github.event.head_commit.message, '[cap-release-gap]') }}
+          CARRY_CAP_AUDIT: ${{ contains(github.event.head_commit.message, '[cap-audit]') }}
         with:
           script: |
             await require('./ci/resolve_evidence.js')({ github, context, core });
@@ -657,6 +658,9 @@ jobs:
           run-id: 46532127374
           name: carryeverything-house-visual-evidence-46532127374
           path: build/evidence-batch/prior/house-46532127374
+      - name: Inspect the preserved cap attempt without replaying gameplay
+        if: ${{ contains(github.event.head_commit.message, '[cap-audit]') }}
+        run: python3 ci/inspect_cap_attempt.py
       - name: Index exact evidence and verify matching binaries
         env:
           VERIFY_RESULT: ${{ needs.verify.result }}

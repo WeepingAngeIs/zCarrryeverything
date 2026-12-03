@@ -72,8 +72,13 @@ run identity and is reused, not labeled as a new image.
 
 ## Result
 
-Pending hosted execution. No pass or new screenshot is claimed until the
-native job, original artifacts and runtime identity have been inspected.
+The first native attempt, run `47082635461`, fixture commit
+`96e158307b2a47b9783c16911011b8727d307245`, failed before the requested
+cap/release actions. Its original artifact `15706727733` and failure PNG
+are retained. After the original 100-edge assembly, the root client was no
+longer connected; the preserved snapshot retains 100 live pigs and zero seats.
+An evidence-only hosted inspection reads the original saved logs to establish
+why it disconnected. This is not a cap or ordinary-release pass.
 
 ## Scope
 
